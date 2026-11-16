@@ -40,44 +40,75 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   DateTime _dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
+  DateTime _mondayOfWeek(DateTime dt) {
+    final d = _dateOnly(dt);
+    return DateTime(d.year, d.month, d.day - (d.weekday - 1));
+  }
+
   Future<void> _loadBookingsForWeek(DateTime anyDateInWeek) async {
     setState(() => _loading = true);
-    final map = isoWeekYear(anyDateInWeek);
-    final year = map['year']!;
-    var week = map['week']!;
+    final weekAnchorDates = [
+      DateTime(anyDateInWeek.year, anyDateInWeek.month, anyDateInWeek.day - 7),
+      _dateOnly(anyDateInWeek),
+      DateTime(anyDateInWeek.year, anyDateInWeek.month, anyDateInWeek.day + 7),
+    ];
+
     try {
-      final currentWeek = await ApiService.getBookingsForWeek(year: year, week: week, objectId: 1);
-      final List<Booking> allBookings = [];
-      allBookings.addAll(currentWeek);
+      final results = await Future.wait(
+        weekAnchorDates.map((d) {
+          final map = isoWeekYear(d);
+          return ApiService.getBookingsForWeek(
+            year: map['year']!,
+            week: map['week']!,
+            objectId: 1,
+          );
+        }),
+      );
+
       final Map<DateTime, List<Booking>> ev = {};
-      for (final b in allBookings) {
-        final localStart = b.start.toLocal();
-        final key = _dateOnly(localStart);
-        ev.putIfAbsent(key, () => []).add(b);
-      }
-      setState(() {
-        // merge server events into existing events map (preserve locally added entries)
-        final merged = Map<DateTime, List<Booking>>.from(_events);
-        ev.forEach((key, list) {
-          // if both exist, merge lists and deduplicate by id
-          if (merged.containsKey(key)) {
-            final existing = merged[key]!;
-            // add new ones that aren't already present
-            for (final b in list) {
-              if (!existing.any((e) => e.id == b.id)) existing.add(b);
-            }
-          } else {
-            merged[key] = List<Booking>.from(list);
+      for (final weekBookings in results) {
+        for (final b in weekBookings) {
+          final localStart = b.start.toLocal();
+          final key = _dateOnly(localStart);
+          final list = ev.putIfAbsent(key, () => []);
+          if (!list.any((existing) => existing.id == b.id)) {
+            list.add(b);
           }
-        });
+        }
+      }
+      for (final list in ev.values) {
+        list.sort((a, b) => a.start.compareTo(b.start));
+      }
+
+      if (!mounted) return;
+      setState(() {
+        final merged = Map<DateTime, List<Booking>>.from(_events);
+        // Clear all days belonging to the fetched weeks so deleted/updated bookings do not stay stale
+        for (final anchor in weekAnchorDates) {
+          final monday = _mondayOfWeek(anchor);
+          for (int i = 0; i < 7; i++) {
+            merged.remove(DateTime(monday.year, monday.month, monday.day + i));
+          }
+        }
+        merged.addAll(ev);
         _events = merged;
         _loading = false;
       });
+    } on AuthException {
+      if (mounted) {
+        setState(() => _loading = false);
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const LoginScreen()),
+          (Route<dynamic> route) => false,
+        );
+      }
     } catch (e) {
-      setState(() => _loading = false);
-      Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (context) => const LoginScreen()), 
-      (Route<dynamic> route) => false,
-      );
+      if (mounted) {
+        setState(() => _loading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Belegungsplan konnte nicht geladen werden: $e')),
+        );
+      }
     }
   }
 
@@ -135,10 +166,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
         // Calculate default only if not already set (or reset based on date logic if needed)
         final now = DateTime.now();
         int nextQuarter = ((now.minute + 14) ~/ 15) * 15;
-        if (nextQuarter == 60) nextQuarter = 00;
+        int initialHour = now.hour;
+        if (nextQuarter == 60) {
+          nextQuarter = 0;
+          initialHour = (now.hour + 1) % 24;
+        }
         
         // If we have a previous selection, use it, otherwise default
-        final initial = startTOD ?? TimeOfDay(hour: now.hour, minute: nextQuarter);
+        final initial = startTOD ?? TimeOfDay(hour: initialHour, minute: nextQuarter);
 
         final newStart = await showNumericTimePicker(
           context: context,
@@ -255,7 +290,10 @@ class _CalendarScreenState extends State<CalendarScreen> {
           } else {
             currentStep = 4;
           }
-        } else {currentStep = 2;}
+        } else {
+          currentStep = 2;
+        }
+        break;
 
       // STEP 5: CONFIRMATION
       case 4:
@@ -334,8 +372,16 @@ class _CalendarScreenState extends State<CalendarScreen> {
                 if (serialInterval == 'Wöchentlich') daysToAdd = 7 * i;
                 if (serialInterval == 'Alle 2 Wochen') daysToAdd = 14 * i;
                 if (serialInterval == 'Monatlich') {
-                  currentStart = DateTime(startLocal.year, startLocal.month + i, startLocal.day, startLocal.hour, startLocal.minute);
-                  currentEnd = DateTime(endLocal.year, endLocal.month + i, endLocal.day, endLocal.hour, endLocal.minute);
+                  final targetStartMonth = startLocal.month + i;
+                  final maxStartDay = DateTime(startLocal.year, targetStartMonth + 1, 0).day;
+                  final clampedStartDay = startLocal.day > maxStartDay ? maxStartDay : startLocal.day;
+
+                  final targetEndMonth = endLocal.month + i;
+                  final maxEndDay = DateTime(endLocal.year, targetEndMonth + 1, 0).day;
+                  final clampedEndDay = endLocal.day > maxEndDay ? maxEndDay : endLocal.day;
+
+                  currentStart = DateTime(startLocal.year, targetStartMonth, clampedStartDay, startLocal.hour, startLocal.minute);
+                  currentEnd = DateTime(endLocal.year, targetEndMonth, clampedEndDay, endLocal.hour, endLocal.minute);
                 } else {
                   currentStart = startLocal.add(Duration(days: daysToAdd));
                   currentEnd = endLocal.add(Duration(days: daysToAdd));
@@ -384,12 +430,22 @@ class _CalendarScreenState extends State<CalendarScreen> {
       //Step 6: only when serialBooking button is wanted
       case 5:
         const List<String> intervalList = <String>['Täglich', 'Wöchentlich', 'Alle 2 Wochen', 'Monatlich'];
+        const List<String> numberDefaultList = <String>['2x', '3x', '4x', '5x'];
         const List<String> numberByWeeklyList = <String>['2x', '3x'];
         const List<String> numberMonthlyList = <String>['2x'];
 
-        // Default to "Alle 7 Tage" if nothing selected yet
+        List<String> optionsForInterval(String? interval) {
+          if (interval == 'Alle 2 Wochen') return numberByWeeklyList;
+          if (interval == 'Monatlich') return numberMonthlyList;
+          return numberDefaultList;
+        }
+
+        // Default to "Wöchentlich" if nothing selected yet
         serialInterval ??= intervalList[1];
-        numberIntervals ??= numberIntervalsList[1];
+        numberIntervalsList = optionsForInterval(serialInterval);
+        if (numberIntervals == null || !numberIntervalsList.contains(numberIntervals)) {
+          numberIntervals = numberIntervalsList.length > 1 ? numberIntervalsList[1] : numberIntervalsList.first;
+        }
 
         final serialResult = await showDialog<bool>(
           context: context,
@@ -422,17 +478,19 @@ class _CalendarScreenState extends State<CalendarScreen> {
                           }).toList(),
                           onChanged: (String? newValue) {
                             if (newValue != null) {
-                              setStateDialog(() => serialInterval = newValue);
-                            }
-                            if (newValue == 'Alle 2 Wochen'){
-                              setStateDialog(() => numberIntervalsList = numberByWeeklyList);
-                            } else if (newValue == 'Monatlich'){
-                              setStateDialog(() => numberIntervalsList = numberMonthlyList);
+                              setStateDialog(() {
+                                serialInterval = newValue;
+                                numberIntervalsList = optionsForInterval(newValue);
+                                if (!numberIntervalsList.contains(numberIntervals)) {
+                                  numberIntervals = numberIntervalsList.first;
+                                }
+                              });
                             }
                           },
                         ),
                       ),
                     ),
+                    const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       decoration: BoxDecoration(
@@ -547,9 +605,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     onFormatChanged: (f) => setState(() => _format = f),
                     selectedDayPredicate: (d) => isSameDay(d, _focusedDay),
                     onDaySelected: (selected, focused) {
+                      final prevWeek = isoWeekYear(_focusedDay);
+                      final nextWeek = isoWeekYear(selected);
                       setState(() {
                         _focusedDay = selected;
                       });
+                      if (prevWeek['year'] != nextWeek['year'] || prevWeek['week'] != nextWeek['week']) {
+                        _loadBookingsForWeek(selected);
+                      }
+                    },
+                    onPageChanged: (focusedDay) {
+                      _focusedDay = focusedDay;
+                      _loadBookingsForWeek(focusedDay);
                     },
                     eventLoader: _getEventsForDay,
                     calendarStyle: CalendarStyle(

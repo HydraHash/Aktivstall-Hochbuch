@@ -20,9 +20,14 @@ class _HelpScreenState extends State<HelpScreen> {
 
   final ImagePicker _picker = ImagePicker();
 
-  // Pick image function
+  // Pick image function (constrained to stay within Backend v2's 5 MB upload limit)
   Future<void> _pickImage() async {
-    final XFile? pickedFile = await _picker.pickImage(source: ImageSource.gallery);
+    final XFile? pickedFile = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1920,
+      maxHeight: 1920,
+      imageQuality: 85,
+    );
     if (pickedFile != null) {
       setState(() {
         _selectedImage = File(pickedFile.path);

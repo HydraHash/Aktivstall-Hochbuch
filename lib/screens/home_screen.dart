@@ -82,12 +82,18 @@ class _HomeScreenState extends State<HomeScreen> {
       _nextPlatzBooking = platzToday.isNotEmpty ? platzToday.first : null;
       _platzUpcomingCount = platzToday.length;
 
-    } catch (e) {
+    } on AuthException {
       if (mounted) {
         setState(() => _loading = false);
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const LoginScreen()),
           (Route<dynamic> route) => false,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Dashboard konnte nicht geladen werden: $e')),
         );
       }
     } finally {

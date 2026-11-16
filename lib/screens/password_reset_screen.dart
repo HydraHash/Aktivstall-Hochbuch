@@ -4,7 +4,6 @@ import '../widgets/brand_header.dart';
 import '../config/brand.dart';
 import 'password_reset_confirm_screen.dart';
 
-
 class PasswordResetScreen extends StatefulWidget {
   const PasswordResetScreen({super.key});
   @override
@@ -13,22 +12,43 @@ class PasswordResetScreen extends StatefulWidget {
 
 class _PasswordResetScreenState extends State<PasswordResetScreen> {
   final emailCtrl = TextEditingController();
-  // Removed passwordCtrl and codeCtrl
   bool _loading = false;
 
+  @override
+  void dispose() {
+    emailCtrl.dispose();
+    super.dispose();
+  }
+
   void _resetPassword() async {
+    final email = emailCtrl.text.trim();
+    if (email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bitte geben Sie Ihre E-Mail-Adresse ein.')),
+      );
+      return;
+    }
+
     setState(() => _loading = true);
     try {
-      // Assume an ApiService method exists for password reset
-      await ApiService.requestPasswordReset(emailCtrl.text);
-      if (context.mounted) {
-        Navigator.push(context, MaterialPageRoute(builder: (_) => PasswordResetConfirmScreen(email: emailCtrl.text)));
+      final infoMessage = await ApiService.requestPasswordReset(email);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(infoMessage)),
+        );
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => PasswordResetConfirmScreen(email: email)),
+        );
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -37,9 +57,7 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
     return Scaffold(
       body: SingleChildScrollView(
         child: Column(children: [
-          // responsive header (no extra sizedbox)
           const BrandHeader(title: "", showSubtitle: false),
-          //const SizedBox(height: 12),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Card(
@@ -50,37 +68,39 @@ class _PasswordResetScreenState extends State<PasswordResetScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Column(children: [
                   const Text(
-                    'Geben Sie hier die E-Mail Adresse ein, die Sie zur Anmeldung verwendet haben.',
+                    'Geben Sie hier die E-Mail Adresse ein, die Sie zur Anmeldung verwendet haben. Sie erhalten einen 6-stelligen Sicherheitscode per E-Mail.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 16),
                   ),
                   const SizedBox(height: 16),
                   TextField(
-                      controller: emailCtrl,
-                      decoration: const InputDecoration(labelText: "Email")),
-                  const SizedBox(height: 18), // Adjusted spacing
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: "Email"),
+                  ),
+                  const SizedBox(height: 18),
                   SizedBox(
                     width: double.infinity,
                     child: _loading
                         ? const Center(child: CircularProgressIndicator())
                         : ElevatedButton(
-                            onPressed: _resetPassword, // Changed function
+                            onPressed: _resetPassword,
                             style: ElevatedButton.styleFrom(
                                 backgroundColor: Brand.primary),
                             child: const Text(
-                              'Passwort zurücksetzen', // Changed text
+                              'Sicherheitscode anfordern',
                               style: TextStyle(color: Colors.black87),
                             ),
                           ),
                   ),
                   const SizedBox(height: 8),
                   TextButton(
-                      onPressed: () =>
-                          Navigator.pop(context), // Changed to pop
-                      child: const Text(
-                        'Zurück zum Login',
-                        style: TextStyle(color: Colors.black87),
-                      ))
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text(
+                      'Zurück zum Login',
+                      style: TextStyle(color: Colors.black87),
+                    ),
+                  )
                 ]),
               ),
             ),

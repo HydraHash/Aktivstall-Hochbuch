@@ -13,32 +13,60 @@ class PasswordResetConfirmScreen extends StatefulWidget {
 }
 
 class _PasswordResetConfirmScreenState extends State<PasswordResetConfirmScreen> {
+  final _codeCtrl = TextEditingController();
   final _pwCtrl = TextEditingController();
   late final TextEditingController emailCtrl;
   bool _loading = false;
 
   @override
-  void initState(){
+  void initState() {
     super.initState();
     emailCtrl = TextEditingController(text: widget.email);
   }
 
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    _pwCtrl.dispose();
+    emailCtrl.dispose();
+    super.dispose();
+  }
+
   void _submit() async {
+    final email = emailCtrl.text.trim();
+    final code = _codeCtrl.text.trim();
+    final newPassword = _pwCtrl.text;
+
+    if (email.isEmpty || code.length != 6 || newPassword.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bitte E-Mail, den 6-stelligen Sicherheitscode und ein neues Passwort eingeben.'),
+        ),
+      );
+      return;
+    }
+
     setState(() => _loading = true);
     try {
-      await ApiService.confirmPasswordReset(emailCtrl.text, _pwCtrl.text);
-      if (context.mounted) {
-        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => 
-          const LoginScreen()));
+      await ApiService.confirmPasswordReset(email, code, newPassword);
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Passwort erfolgreich geändert.')),
         );
+        Navigator.pushAndRemoveUntil(
+          context,
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (route) => false,
+        );
       }
     } catch (e) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$e')));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
     } finally {
-      setState(() => _loading = false);
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -58,7 +86,18 @@ class _PasswordResetConfirmScreenState extends State<PasswordResetConfirmScreen>
                   const SizedBox(height: 20),
                   TextField(
                     controller: emailCtrl,
-                    decoration: const InputDecoration(labelText: "Aktuelle E-Mail Adresse")
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: "Aktuelle E-Mail Adresse"),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _codeCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: const InputDecoration(
+                      labelText: "6-stelliger Sicherheitscode (aus E-Mail)",
+                      counterText: "",
+                    ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -78,13 +117,16 @@ class _PasswordResetConfirmScreenState extends State<PasswordResetConfirmScreen>
                           ),
                   ),
                   TextButton(
-                      onPressed: () =>
-                          Navigator.push(context, MaterialPageRoute(builder: (_) => 
-                          const LoginScreen())),
-                      child: const Text(
-                        'Zurück zum Login',
-                        style: TextStyle(color: Colors.black87),
-                      ))
+                    onPressed: () => Navigator.pushAndRemoveUntil(
+                      context,
+                      MaterialPageRoute(builder: (_) => const LoginScreen()),
+                      (route) => false,
+                    ),
+                    child: const Text(
+                      'Zurück zum Login',
+                      style: TextStyle(color: Colors.black87),
+                    ),
+                  )
                 ]),
               ),
             ),
