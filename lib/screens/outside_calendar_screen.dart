@@ -137,7 +137,6 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
   final riderCtrl = TextEditingController();
   final horseCtrl = TextEditingController();
   final usageCtrl = TextEditingController();
-  final detailsCtrl = TextEditingController();
   
   bool exclusive = false;
   bool serialBooking = false;
@@ -174,7 +173,7 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
 
       // STEP 2: START TIME
       case 1:
-        // Calculate default only if not already set (or reset based on date logic if needed)
+        // Calculate default rounded up to the next 15-minute step, clamped to 06:00–21:45
         final now = DateTime.now();
         int nextQuarter = ((now.minute + 14) ~/ 15) * 15;
         int initialHour = now.hour;
@@ -182,9 +181,13 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
           nextQuarter = 0;
           initialHour = (now.hour + 1) % 24;
         }
-        
+        var defaultStart = clampBookingTime(TimeOfDay(hour: initialHour, minute: nextQuarter));
+        if (defaultStart.hour == kMaxBookingHour) {
+          defaultStart = const TimeOfDay(hour: kMaxBookingHour - 1, minute: 0);
+        }
+
         // If we have a previous selection, use it, otherwise default
-        final initial = startTOD ?? TimeOfDay(hour: initialHour, minute: nextQuarter);
+        final initial = startTOD ?? defaultStart;
 
         final newStart = await showNumericTimePicker(
           context: context,
@@ -194,6 +197,9 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
 
         if (newStart == null) {
           currentStep--;
+        } else if (newStart.hour >= kMaxBookingHour) {
+          if (mounted) AppFeedback.showWarning(context, 'Startzeit muss vor 22:00 Uhr liegen.');
+          startTOD = const TimeOfDay(hour: kMaxBookingHour - 1, minute: 45);
         } else {
           startTOD = newStart;
           currentStep = 2;
@@ -210,7 +216,10 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
         final startLocal = DateTime(pickedDate.year, pickedDate.month, pickedDate.day, startTOD.hour, startTOD.minute);
         
         final defaultEnd = startLocal.add(const Duration(hours: 1));
-        final initialEnd = endTOD ?? TimeOfDay(hour: defaultEnd.hour, minute: defaultEnd.minute);
+        final clampedDefaultEnd = (defaultEnd.day != startLocal.day || defaultEnd.hour >= kMaxBookingHour)
+            ? const TimeOfDay(hour: kMaxBookingHour, minute: 0)
+            : TimeOfDay(hour: defaultEnd.hour, minute: defaultEnd.minute);
+        final initialEnd = endTOD ?? clampedDefaultEnd;
 
         final newEnd = await showNumericTimePicker(
           context: context,
@@ -260,8 +269,6 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
                       TextField(controller: horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
                       const SizedBox(height: 8),
                       TextField(controller: usageCtrl, decoration: const InputDecoration(labelText: 'Kurz: Zweck / Nutzung')),
-                      const SizedBox(height: 8),
-                      TextField(controller: detailsCtrl, decoration: const InputDecoration(labelText: 'Details (optional)'), maxLines: 3),
                       const SizedBox(height: 12),
                       CheckboxListTile(
                         value: exclusive,
@@ -339,7 +346,6 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
                   if (riderCtrl.text != "") ...[const SizedBox(height: 6), _bulletRow('Reiter', riderCtrl.text)],
                   if (horseCtrl.text != "") ...[const SizedBox(height: 6), _bulletRow('Pferd', horseCtrl.text)],
                   if (usageCtrl.text != "") ...[const SizedBox(height: 6), _bulletRow('Verwendung', usageCtrl.text)],
-                  if (detailsCtrl.text != "") ...[const SizedBox(height: 6), _bulletRow('Details', detailsCtrl.text)],
                   const SizedBox(height: 6),
                   _bulletRow('Exklusiv', exclusive ? 'Ja' : 'Nein'),
 
@@ -408,7 +414,6 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
                 startUtcs: startList,
                 endUtcs: endList,
                 exclusive: exclusive,
-                details: detailsCtrl.text,
                 nameRider: riderCtrl.text,
                 nameHorse: horseCtrl.text,
                 descUsage: usageCtrl.text,
@@ -576,7 +581,6 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
   riderCtrl.dispose();
   horseCtrl.dispose();
   usageCtrl.dispose();
-  detailsCtrl.dispose();
 }
 
 
@@ -683,7 +687,6 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
                             if ((b.nameRider ?? '').isNotEmpty) Text('Reiter: ${b.nameRider}'),
                             if ((b.nameHorse ?? '').isNotEmpty) Text('Pferd: ${b.nameHorse}'),
                             if ((b.descUsage ?? '').isNotEmpty) Text('Verwendung: ${b.descUsage}'),
-                            if ((b.details ?? '').isNotEmpty) Text('Details: ${b.details}'),
                           ],
                         ),
                         isThreeLine: true,

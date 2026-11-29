@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,15 @@ import 'package:aktivstall_app/screens/bookings_screen.dart';
 import 'package:aktivstall_app/screens/calendar_screen.dart';
 import 'package:aktivstall_app/screens/home_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
+import 'package:aktivstall_app/utils/picker_utils.dart';
+
+Future<void> _selectWheelTime(WidgetTester tester, int hour, int minute) async {
+  final hourPicker = tester.widget<CupertinoPicker>(find.byKey(const Key('hour_wheel')));
+  final minutePicker = tester.widget<CupertinoPicker>(find.byKey(const Key('minute_wheel')));
+  hourPicker.scrollController!.jumpToItem(kBookingHours.indexOf(hour));
+  minutePicker.scrollController!.jumpToItem(kBookingMinutes.indexOf(minute));
+  await tester.pumpAndSettle();
+}
 
 Widget _wrapWithApp(Widget home) {
   return MaterialApp(
@@ -109,9 +119,8 @@ void main() {
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
-    // Step 1: Start time -> enter 18:00
-    await tester.enterText(find.widgetWithText(TextFormField, 'Stunden'), '18');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Minuten'), '00');
+    // Step 1: Start time -> roll wheel to 18:00
+    await _selectWheelTime(tester, 18, 0);
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
@@ -123,7 +132,6 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Name Reiter'), 'Anna');
     await tester.enterText(find.widgetWithText(TextField, 'Name Pferd'), 'Luna');
     await tester.enterText(find.widgetWithText(TextField, 'Kurz: Zweck / Nutzung'), 'Dressur');
-    await tester.enterText(find.widgetWithText(TextField, 'Details (optional)'), 'Zirkel');
     await tester.ensureVisible(find.text('Ich benötige die Halle alleine'));
     await tester.tap(find.text('Ich benötige die Halle alleine'));
     await tester.pumpAndSettle();
@@ -142,7 +150,6 @@ void main() {
     expect(capturedBulkBody!['name_rider'], 'Anna');
     expect(capturedBulkBody!['name_horse'], 'Luna');
     expect(capturedBulkBody!['desc_usage'], 'Dressur');
-    expect(capturedBulkBody!['details'], 'Zirkel');
     expect((capturedBulkBody!['slots'] as List).length, 1);
 
     // Verify booking is now rendered in the calendar list
@@ -186,8 +193,7 @@ void main() {
     // Step 0 -> Step 1 -> Step 2 -> Step 3 -> Step 4 ('Buchen')
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextFormField, 'Stunden'), '10');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Minuten'), '00');
+    await _selectWheelTime(tester, 10, 0);
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Weiter'));
@@ -203,7 +209,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('MyBookingsScreen edit sheet validates times, updates booking with details, and deletes booking',
+  testWidgets('MyBookingsScreen edit sheet validates times, updates booking, and deletes booking',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({'token': 'valid-jwt'});
 
@@ -290,8 +296,7 @@ void main() {
     // Test time validation: set End time earlier than Start time (13:00 < 14:00)
     await tester.tap(find.text('Ende'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextFormField, 'Stunden'), '13');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Minuten'), '00');
+    await _selectWheelTime(tester, 13, 0);
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
@@ -301,26 +306,25 @@ void main() {
     expect(find.text('Endzeit muss nach Startzeit sein!'), findsOneWidget);
     expect(capturedUpdateBody, isNull);
 
-    // Fix End time to 15:30 and update rider & details
+    // Fix End time to 15:30 and update rider & usage
     await tester.tap(find.text('Ende'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextFormField, 'Stunden'), '15');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Minuten'), '30');
+    await _selectWheelTime(tester, 15, 30);
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.widgetWithText(TextField, 'Name Reiter'), 'Moritz');
-    await tester.enterText(find.widgetWithText(TextField, 'Details (optional)'), 'Hindernisse');
+    await tester.enterText(find.widgetWithText(TextField, 'Zweck / Nutzung'), 'Longieren');
 
     await tester.tap(find.byIcon(Icons.save));
     await tester.pumpAndSettle();
 
     expect(capturedUpdateBody, isNotNull);
     expect(capturedUpdateBody!['name_rider'], 'Moritz');
-    expect(capturedUpdateBody!['details'], 'Hindernisse');
+    expect(capturedUpdateBody!['desc_usage'], 'Longieren');
     expect(find.text('Änderungen gespeichert!'), findsOneWidget);
     expect(find.text('Reiter: Moritz'), findsOneWidget);
-    expect(find.text('Details: Hindernisse'), findsOneWidget);
+    expect(find.text('Verwendung: Longieren'), findsOneWidget);
 
     // 2. Delete the booking
     await tester.tap(find.byIcon(Icons.delete));

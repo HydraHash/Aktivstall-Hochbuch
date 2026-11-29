@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:aktivstall_app/screens/calendar_screen.dart';
 import 'package:aktivstall_app/screens/home_screen.dart';
 import 'package:aktivstall_app/screens/login_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
+import 'package:aktivstall_app/utils/picker_utils.dart';
 
 /// End-to-End Happy Path Test:
 /// Verifies the complete user journey across screens:
@@ -232,8 +234,11 @@ void main() {
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.widgetWithText(TextFormField, 'Stunden'), '20');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Minuten'), '00');
+    final hourPicker = tester.widget<CupertinoPicker>(find.byKey(const Key('hour_wheel')));
+    final minutePicker = tester.widget<CupertinoPicker>(find.byKey(const Key('minute_wheel')));
+    hourPicker.scrollController!.jumpToItem(kBookingHours.indexOf(20));
+    minutePicker.scrollController!.jumpToItem(kBookingMinutes.indexOf(0));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 

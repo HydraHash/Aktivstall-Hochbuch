@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:aktivstall_app/models/booking.dart';
 import 'package:aktivstall_app/screens/calendar_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
+import 'package:aktivstall_app/utils/picker_utils.dart';
 
 void main() {
   setUpAll(() async {
@@ -146,5 +148,56 @@ void main() {
     expect(b.id, 1);
     expect(b.exclusive, isTrue);
     expect(b.details, 'Test details');
+  });
+
+  testWidgets('Wheel time picker restricts hours to 06–22, minutes to 00/15/30/45, and snaps 22 to 22:00',
+      (WidgetTester tester) async {
+    TimeOfDay? picked;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () async {
+                picked = await showNumericTimePicker(
+                  context: context,
+                  title: 'Zeit wählen',
+                  initial: const TimeOfDay(hour: 20, minute: 45),
+                );
+              },
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    expect(kBookingHours.first, 6);
+    expect(kBookingHours.last, 22);
+    expect(kBookingMinutes, [0, 15, 30, 45]);
+
+    final hourPicker = tester.widget<CupertinoPicker>(find.byKey(const Key('hour_wheel')));
+    final minutePicker = tester.widget<CupertinoPicker>(find.byKey(const Key('minute_wheel')));
+
+    // Starts at 20:45 (minute index 3)
+    expect(minutePicker.scrollController!.selectedItem, 3);
+
+    // Roll hour wheel to 22 -> minute wheel must automatically snap to index 0 (00)
+    hourPicker.scrollController!.jumpToItem(kBookingHours.indexOf(22));
+    await tester.pumpAndSettle();
+    expect(minutePicker.scrollController!.selectedItem, 0);
+
+    // Attempting to roll minutes to 30 while hour is 22 snaps right back to 00
+    minutePicker.scrollController!.jumpToItem(2);
+    await tester.pumpAndSettle();
+    expect(minutePicker.scrollController!.selectedItem, 0);
+
+    await tester.tap(find.text('Weiter'));
+    await tester.pumpAndSettle();
+    expect(picked, const TimeOfDay(hour: 22, minute: 0));
   });
 }

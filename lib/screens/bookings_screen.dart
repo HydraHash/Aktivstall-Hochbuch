@@ -81,7 +81,6 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
             if ((booking.nameRider ?? '').isNotEmpty) Text('Reiter: ${booking.nameRider}'),
             if ((booking.nameHorse ?? '').isNotEmpty) Text('Pferd: ${booking.nameHorse}'),
             if ((booking.descUsage ?? '').isNotEmpty) Text('Verwendung: ${booking.descUsage}'),
-            if ((booking.details ?? '').isNotEmpty) Text('Details: ${booking.details}'),
             const SizedBox(height: 16),
             const Text('Wollen Sie diese Buchung wirklich entfernen?'),
           ],
@@ -225,7 +224,6 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
             if ((b.nameRider ?? '').isNotEmpty) Text('Reiter: ${b.nameRider}'),
             if ((b.nameHorse ?? '').isNotEmpty) Text('Pferd: ${b.nameHorse}'),
             if ((b.descUsage ?? '').isNotEmpty) Text('Verwendung: ${b.descUsage}'),
-            if ((b.details ?? '').isNotEmpty) Text('Details: ${b.details}'),
           ],
         ),
         trailing: Row(
@@ -257,7 +255,6 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
   late final TextEditingController _riderCtrl;
   late final TextEditingController _horseCtrl;
   late final TextEditingController _usageCtrl;
-  late final TextEditingController _detailsCtrl;
 
   bool _isSaving = false;
   String? _validationError;
@@ -273,7 +270,6 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
     _riderCtrl = TextEditingController(text: b.nameRider);
     _horseCtrl = TextEditingController(text: b.nameHorse);
     _usageCtrl = TextEditingController(text: b.descUsage);
-    _detailsCtrl = TextEditingController(text: b.details);
   }
 
   @override
@@ -281,7 +277,6 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
     _riderCtrl.dispose();
     _horseCtrl.dispose();
     _usageCtrl.dispose();
-    _detailsCtrl.dispose();
     super.dispose();
   }
 
@@ -300,6 +295,13 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
       _endTime.hour,
       _endTime.minute,
     );
+
+    if (_startTime.hour < kMinBookingHour ||
+        _endTime.hour > kMaxBookingHour ||
+        (_endTime.hour == kMaxBookingHour && _endTime.minute > 0)) {
+      setState(() => _validationError = 'Buchungen sind nur zwischen 06:00 und 22:00 Uhr möglich.');
+      return;
+    }
 
     if (!newEndLocal.isAfter(newStartLocal)) {
       setState(() => _validationError = 'Endzeit muss nach Startzeit sein!');
@@ -327,7 +329,6 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
         nameRider: _riderCtrl.text,
         nameHorse: _horseCtrl.text,
         descUsage: _usageCtrl.text,
-        details: _detailsCtrl.text,
       );
 
       if (mounted) {
@@ -507,13 +508,6 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
                       TextField(controller: _horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
                       const SizedBox(height: 8),
                       TextField(controller: _usageCtrl, decoration: const InputDecoration(labelText: 'Zweck / Nutzung')),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: _detailsCtrl,
-                        decoration: const InputDecoration(labelText: 'Details (optional)'),
-                        minLines: 1,
-                        maxLines: 3,
-                      ),
                       const SizedBox(height: 8),
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
