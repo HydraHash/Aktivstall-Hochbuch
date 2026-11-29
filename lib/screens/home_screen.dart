@@ -2,8 +2,10 @@ import 'package:aktivstall_app/screens/login_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/feedback_widgets.dart';
 import '../config/brand.dart';
 import '../services/api_service.dart';
+import '../utils/app_feedback.dart';
 import '../models/booking.dart';
 import 'calendar_screen.dart';
 import 'outside_calendar_screen.dart';
@@ -17,6 +19,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   bool _loading = true;
+  String? _loadError;
   
   Booking? _nextUserBooking;
   
@@ -45,7 +48,10 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadDashboardData() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final now = DateTime.now();
       final map = _isoWeekYear(now);
@@ -66,35 +72,40 @@ class _HomeScreenState extends State<HomeScreen> {
         ..sort((a, b) => a.start.compareTo(b.start));
       _nextUserBooking = myFuture.isNotEmpty ? myFuture.first : null;
 
-      // Upcoing Reithalle Buchungen
-      final halleToday = halleBookings.where((b) => 
+      // Reithalle bookings today (ongoing + upcoming vs strictly upcoming)
+      final halleToday = halleBookings.where((b) =>
         b.start.year == now.year && b.start.month == now.month && b.start.day == now.day && b.end.isAfter(now)
       ).toList()..sort((a, b) => a.start.compareTo(b.start));
-      
-      _nextHalleBooking = halleToday.isNotEmpty ? halleToday.first : null;
-      _halleUpcomingCount = halleToday.length;
 
-      // Upcoming Reitplatz Buchungen
-      final platzToday = platzBookings.where((b) => 
+      _nextHalleBooking = halleToday.isNotEmpty ? halleToday.first : null;
+      _halleUpcomingCount = halleToday.where((b) => b.start.isAfter(now)).length;
+
+      // Reitplatz bookings today (ongoing + upcoming vs strictly upcoming)
+      final platzToday = platzBookings.where((b) =>
         b.start.year == now.year && b.start.month == now.month && b.start.day == now.day && b.end.isAfter(now)
       ).toList()..sort((a, b) => a.start.compareTo(b.start));
 
       _nextPlatzBooking = platzToday.isNotEmpty ? platzToday.first : null;
-      _platzUpcomingCount = platzToday.length;
+      _platzUpcomingCount = platzToday.where((b) => b.start.isAfter(now)).length;
 
     } on AuthException {
       if (mounted) {
         setState(() => _loading = false);
+        AppFeedback.showWarning(context, 'Sitzung abgelaufen. Bitte erneut anmelden.');
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const LoginScreen()),
           (Route<dynamic> route) => false,
         );
       }
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Dashboard konnte nicht geladen werden: $e')),
-        );
+        setState(() {
+          _loadError = AppFeedback.formatError(
+            e,
+            stackTrace: st,
+            contextLabel: 'Dashboard',
+          );
+        });
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -108,7 +119,7 @@ class _HomeScreenState extends State<HomeScreen> {
         margin: EdgeInsets.all(16),
         child: Padding(
           padding: EdgeInsets.all(16.0),
-          child: Center(child: Text('Sie haben aktuell keine anstehenden Buchungen.', style: TextStyle(fontStyle: FontStyle.italic))),
+          child: Center(child: Text('Aktuell keine anstehenden Buchungen.', style: TextStyle(fontStyle: FontStyle.italic))),
         ),
       );
     }
@@ -120,7 +131,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final iconColor = b.objectId == 1 ? Colors.blue : Colors.green;
 
     return InkWell(
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyBookingsScreen())),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyBookingsScreen()))
+          .then((_) {
+        if (mounted) _loadDashboardData();
+      }),
       child: Card(
         elevation: 4,
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -151,6 +165,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _buildFacilityOverview(String title, Booking? nextBooking, int count, Widget targetScreen) {
     final fmtTime = DateFormat('HH:mm');
+    final isOngoing = nextBooking != null && !nextBooking.start.isAfter(DateTime.now());
     
     return Card(
       elevation: 2,
@@ -164,7 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
             const Divider(),
             const SizedBox(height: 8),
             
-            // Next Booking Info
+            // Next / Ongoing Booking Info
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -173,7 +188,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 Expanded(
                   child: Text(
                     nextBooking != null 
-                        ? 'Nächste Belegung: ${fmtTime.format(nextBooking.start)} - ${fmtTime.format(nextBooking.end)} Uhr' 
+                        ? '${isOngoing ? 'Aktuelle Belegung' : 'Nächste Belegung'}: ${fmtTime.format(nextBooking.start)} - ${fmtTime.format(nextBooking.end)} Uhr' 
                         : 'Heute keine weiteren Belegungen.',
                     style: const TextStyle(fontWeight: FontWeight.w500),
                   ),
@@ -196,7 +211,10 @@ class _HomeScreenState extends State<HomeScreen> {
             SizedBox(
               width: double.infinity,
               child: OutlinedButton.icon(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => targetScreen)),
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => targetScreen))
+                    .then((_) {
+                  if (mounted) _loadDashboardData();
+                }),
                 icon: const Icon(Icons.calendar_month),
                 label: const Text('Zum Belegungsplan'),
               ),
@@ -231,7 +249,13 @@ class _HomeScreenState extends State<HomeScreen> {
           // Foreground Content
           _loading
             ? const Center(child: CircularProgressIndicator())
-            : RefreshIndicator(
+            : _loadError != null
+              ? ErrorRetryView(
+                  title: 'Dashboard nicht verfügbar',
+                  message: _loadError!,
+                  onRetry: _loadDashboardData,
+                )
+              : RefreshIndicator(
                 onRefresh: _loadDashboardData,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),

@@ -2,8 +2,11 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/api_service.dart';
+import '../utils/app_feedback.dart';
 import '../config/brand.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/feedback_widgets.dart';
+import 'login_screen.dart';
 
 class HelpScreen extends StatefulWidget {
   const HelpScreen({super.key});
@@ -15,10 +18,23 @@ class HelpScreen extends StatefulWidget {
 class _HelpScreenState extends State<HelpScreen> {
   final _controller = TextEditingController();
   String? _selectedOs;
-  File? _selectedImage; // Holds the picked image
+  File? _selectedImage;
   bool _sending = false;
+  String? _errorMessage;
 
   final ImagePicker _picker = ImagePicker();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _clearError() {
+    if (_errorMessage != null) {
+      setState(() => _errorMessage = null);
+    }
+  }
 
   // Pick image function (constrained to stay within Backend v2's 5 MB upload limit)
   Future<void> _pickImage() async {
@@ -31,6 +47,7 @@ class _HelpScreenState extends State<HelpScreen> {
     if (pickedFile != null) {
       setState(() {
         _selectedImage = File(pickedFile.path);
+        _errorMessage = null;
       });
     }
   }
@@ -39,27 +56,47 @@ class _HelpScreenState extends State<HelpScreen> {
     final text = _controller.text.trim();
     final os = _selectedOs ?? 'Other';
     if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Bitte beschreiben Sie das Problem oder Feedback genauer.')));
+      setState(() {
+        _errorMessage = 'Bitte beschreiben Sie das Problem oder Feedback kurz.';
+      });
       return;
     }
-    setState(() => _sending = true);
+
+    setState(() {
+      _sending = true;
+      _errorMessage = null;
+    });
+
     try {
-      // Pass the image file to the API
-      final ok = await ApiService.postFeedback(os: os, message: text, imageFile: _selectedImage);
-      if (ok) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Feedback erfolgreich gesendet — Vielen Dank!')));
+      await ApiService.postFeedback(os: os, message: text, imageFile: _selectedImage);
+      if (mounted) {
+        AppFeedback.showSuccess(context, 'Feedback gesendet – vielen Dank!');
         _controller.clear();
         setState(() {
           _selectedOs = null;
-          _selectedImage = null; // Clear image on success
+          _selectedImage = null;
         });
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Fehler beim Senden, bitte versuchen Sie es später erneut.')));
       }
-    } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Feedback konnte nicht gesendet werden - bitte senden Sie uns eine Mail.')));
+    } on AuthException {
+      if (mounted) {
+        AppFeedback.showWarning(context, 'Sitzung abgelaufen. Bitte erneut anmelden.');
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginScreen()),
+          (route) => false,
+        );
+      }
+    } catch (e, st) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = AppFeedback.formatError(
+            e,
+            stackTrace: st,
+            contextLabel: 'Feedback',
+          );
+        });
+      }
     } finally {
-      setState(() => _sending = false);
+      if (mounted) setState(() => _sending = false);
     }
   }
 
@@ -68,7 +105,7 @@ class _HelpScreenState extends State<HelpScreen> {
     return Scaffold(
       drawer: const AppDrawer(),
       appBar: AppBar(title: const Text('Hilfe & Feedback')),
-      body: SingleChildScrollView( // Changed to SingleChildScrollView to prevent keyboard overflow
+      body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -79,6 +116,7 @@ class _HelpScreenState extends State<HelpScreen> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              key: ValueKey(_selectedOs),
               initialValue: _selectedOs,
               decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Betriebssystem'),
               items: const [
@@ -87,20 +125,18 @@ class _HelpScreenState extends State<HelpScreen> {
                 DropdownMenuItem(value: 'Other', child: Text('Andere')),
               ],
               onChanged: (v) => setState(() => _selectedOs = v),
-              validator: (v) => v == null ? 'Bitte wählen' : null,
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _controller,
               maxLines: 6,
+              onChanged: (_) => _clearError(),
               decoration: const InputDecoration(
                 border: OutlineInputBorder(),
                 hintText: 'Bitte beschreiben Sie das Problem oder Feedback genauer.',
               ),
             ),
             const SizedBox(height: 12),
-            
-            // Image Picker Button & Preview
             Row(
               children: [
                 OutlinedButton.icon(
@@ -127,7 +163,6 @@ class _HelpScreenState extends State<HelpScreen> {
                       ),
                     ),
                   ),
-                  // Remove image button
                   IconButton(
                     icon: const Icon(Icons.cancel, color: Colors.red),
                     onPressed: () => setState(() => _selectedImage = null),
@@ -135,16 +170,31 @@ class _HelpScreenState extends State<HelpScreen> {
                 ],
               ),
             ],
-            
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 16),
+              InlineErrorBanner(
+                message: _errorMessage!,
+                onDismiss: _clearError,
+              ),
+            ],
             const SizedBox(height: 24),
             Row(
               children: [
                 Expanded(
                   child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Brand.primary,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(46),
+                    ),
                     onPressed: _sending ? null : _sendFeedback,
-                    icon: _sending 
-                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) 
-                      : const Icon(Icons.send),
+                    icon: _sending
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                          )
+                        : const Icon(Icons.send),
                     label: const Text('Senden'),
                   ),
                 ),

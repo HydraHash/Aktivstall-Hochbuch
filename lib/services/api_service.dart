@@ -15,7 +15,8 @@ class AuthException implements Exception {
 class ApiException implements Exception {
   final String message;
   final String? code;
-  ApiException(this.message, {this.code});
+  final int? statusCode;
+  ApiException(this.message, {this.code, this.statusCode});
 
   @override
   String toString() => message;
@@ -23,6 +24,7 @@ class ApiException implements Exception {
 
 class ApiService {
   static const String baseUrl = 'https://app.aktivstall-hochbuch.de/v2';
+  static http.Client client = http.Client();
 
   static Future<String?> getToken() async {
     final prefs = await SharedPreferences.getInstance();
@@ -72,6 +74,24 @@ class ApiService {
     return fallback;
   }
 
+  static String? _extractErrorCode(String body) {
+    try {
+      final decoded = json.decode(body);
+      if (decoded is Map<String, dynamic> && decoded['code'] is String) {
+        return decoded['code'] as String;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static ApiException _buildApiException(http.Response res, String fallback) {
+    return ApiException(
+      _extractErrorMessage(res.body, fallback),
+      code: _extractErrorCode(res.body),
+      statusCode: res.statusCode,
+    );
+  }
+
   /// Attempts to rotate the access & refresh tokens using `POST /v2/auth/refresh`.
   static Future<String?> refreshAccessToken() async {
     final refreshToken = await getRefreshToken();
@@ -81,7 +101,7 @@ class ApiService {
 
     try {
       final uri = Uri.parse('$baseUrl/auth/refresh');
-      final res = await http.post(
+      final res = await client.post(
         uri,
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'refresh_token': refreshToken}),
@@ -102,10 +122,12 @@ class ApiService {
     return null;
   }
 
-  /// Sends an authenticated HTTP request and automatically attempts token refresh once on 401.
+  /// Sends an authenticated HTTP request, automatically retrying once on a stale
+  /// keep-alive socket (`ClientException`) for idempotent requests and refreshing once on 401.
   static Future<http.Response> _sendAuthorized(
-    Future<http.Response> Function(String authHeader) requestFn,
-  ) async {
+    Future<http.Response> Function(String authHeader) requestFn, {
+    bool retryOnConnectionClosed = false,
+  }) async {
     String? token = await getToken();
     if (token == null || token.isEmpty) {
       await _clearLocalTokens();
@@ -114,11 +136,23 @@ class ApiService {
 
     String formatBearer(String t) => t.startsWith('Bearer ') ? t : 'Bearer $t';
 
-    http.Response res = await requestFn(formatBearer(token));
+    Future<http.Response> executeWithRetry(String authHeader) async {
+      try {
+        return await requestFn(authHeader);
+      } on http.ClientException {
+        if (!retryOnConnectionClosed) rethrow;
+        return await requestFn(authHeader);
+      } on HttpException {
+        if (!retryOnConnectionClosed) rethrow;
+        return await requestFn(authHeader);
+      }
+    }
+
+    http.Response res = await executeWithRetry(formatBearer(token));
     if (res.statusCode == 401) {
       final refreshedToken = await refreshAccessToken();
       if (refreshedToken != null) {
-        res = await requestFn(formatBearer(refreshedToken));
+        res = await executeWithRetry(formatBearer(refreshedToken));
       }
       if (res.statusCode == 401) {
         await _clearLocalTokens();
@@ -137,7 +171,8 @@ class ApiService {
   }) async {
     final uri = Uri.parse('$baseUrl/bookings?year=$year&week=$week&weeks=$weeks&object_id=$objectId');
     final res = await _sendAuthorized(
-      (auth) => http.get(uri, headers: {'Authorization': auth}),
+      (auth) => client.get(uri, headers: {'Authorization': auth}),
+      retryOnConnectionClosed: true,
     );
 
     if (res.statusCode == 200) {
@@ -145,7 +180,7 @@ class ApiService {
       final List raw = data is List ? data : <dynamic>[];
       return raw.map<Booking>((e) => Booking.fromJson(e as Map<String, dynamic>)).toList();
     } else {
-      throw ApiException(_extractErrorMessage(res.body, 'Buchungen konnten nicht geladen werden (${res.statusCode}).'));
+      throw _buildApiException(res, 'Buchungen konnten nicht geladen werden.');
     }
   }
 
@@ -184,7 +219,7 @@ class ApiService {
 
     final uri = Uri.parse('$baseUrl/bookings/bulk');
     final res = await _sendAuthorized(
-      (auth) => http.post(
+      (auth) => client.post(
         uri,
         headers: {'Content-Type': 'application/json', 'Authorization': auth},
         body: json.encode(payload),
@@ -196,7 +231,7 @@ class ApiService {
       final List raw = data is List ? data : <dynamic>[];
       return raw.map<Booking>((e) => Booking.fromJson(e as Map<String, dynamic>)).toList();
     } else {
-      throw ApiException(_extractErrorMessage(res.body, 'Buchung fehlgeschlagen (${res.statusCode}).'));
+      throw _buildApiException(res, 'Buchung konnte nicht erstellt werden.');
     }
   }
 
@@ -222,27 +257,37 @@ class ApiService {
         final fileStream = await http.MultipartFile.fromPath('image', imageFile.path);
         request.files.add(fileStream);
       }
-      return request.send();
+      return client.send(request);
     }
 
-    try {
-      var response = await sendMultipart(token);
-      if (response.statusCode == 401) {
-        final newToken = await refreshAccessToken();
-        if (newToken != null) {
-          response = await sendMultipart(newToken);
-        }
+    var response = await sendMultipart(token);
+    if (response.statusCode == 401) {
+      final newToken = await refreshAccessToken();
+      if (newToken != null) {
+        response = await sendMultipart(newToken);
       }
-      return response.statusCode == 200 || response.statusCode == 201;
-    } catch (_) {
-      return false;
+      if (response.statusCode == 401) {
+        await _clearLocalTokens();
+        throw AuthException('Sitzung abgelaufen. Bitte erneut anmelden.');
+      }
     }
+
+    if (response.statusCode == 200 || response.statusCode == 201) {
+      return true;
+    }
+
+    final body = await response.stream.bytesToString();
+    throw ApiException(
+      _extractErrorMessage(body, 'Feedback konnte nicht gesendet werden.'),
+      code: _extractErrorCode(body),
+      statusCode: response.statusCode,
+    );
   }
 
   // POST login information
   static Future<String> login(String email, String password, {bool remember = true}) async {
     final uri = Uri.parse('$baseUrl/auth/login');
-    final res = await http.post(
+    final res = await client.post(
       uri,
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
@@ -269,8 +314,9 @@ class ApiService {
       await _saveTokens(token: token, refreshToken: refreshToken);
       return token;
     } else {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'Login fehlgeschlagen: Bitte prüfen Sie Mailadresse und Passwort!'),
+      throw _buildApiException(
+        res,
+        'E-Mail oder Passwort falsch.',
       );
     }
   }
@@ -278,7 +324,7 @@ class ApiService {
   // POST require new password (sends 6-digit security code via email)
   static Future<String> requestPasswordReset(String email) async {
     final uri = Uri.parse('$baseUrl/auth/check');
-    final res = await http.post(
+    final res = await client.post(
       uri,
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({'email': email.trim()}),
@@ -287,11 +333,12 @@ class ApiService {
     if (res.statusCode == 200) {
       return _extractErrorMessage(
         res.body,
-        'Falls diese E-Mail-Adresse registriert ist, wurde ein 6-stelliger Sicherheitscode gesendet.',
+        'Falls diese E-Mail registriert ist, wurde ein 6-stelliger Code gesendet.',
       );
     } else {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'Diese E-Mail kann keinem Benutzer zugeordnet werden.'),
+      throw _buildApiException(
+        res,
+        'E-Mail-Adresse ungültig.',
       );
     }
   }
@@ -299,7 +346,7 @@ class ApiService {
   // POST new password confirm request with 6-digit code
   static Future<void> confirmPasswordReset(String email, String code, String newPassword) async {
     final uri = Uri.parse('$baseUrl/auth/reset');
-    final res = await http.post(
+    final res = await client.post(
       uri,
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
@@ -310,8 +357,9 @@ class ApiService {
     );
 
     if (res.statusCode != 200) {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'E-Mail, Sicherheitscode oder Passwort ungültig.'),
+      throw _buildApiException(
+        res,
+        'Code, E-Mail oder Passwort ungültig.',
       );
     }
   }
@@ -319,7 +367,7 @@ class ApiService {
   // POST register of new user (v2 returns 201 Created)
   static Future<void> register(String email, String password, String code) async {
     final uri = Uri.parse('$baseUrl/auth/register');
-    final res = await http.post(
+    final res = await client.post(
       uri,
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
@@ -330,8 +378,9 @@ class ApiService {
     );
 
     if (res.statusCode != 200 && res.statusCode != 201) {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'Registrierung fehlgeschlagen.'),
+      throw _buildApiException(
+        res,
+        'Registrierung fehlgeschlagen.',
       );
     }
   }
@@ -340,7 +389,8 @@ class ApiService {
   static Future<List<Booking>> getMyBookings() async {
     final uri = Uri.parse('$baseUrl/bookings/my');
     final res = await _sendAuthorized(
-      (auth) => http.get(uri, headers: {'Authorization': auth}),
+      (auth) => client.get(uri, headers: {'Authorization': auth}),
+      retryOnConnectionClosed: true,
     );
 
     if (res.statusCode == 200) {
@@ -348,8 +398,9 @@ class ApiService {
       final List raw = data is List ? data : <dynamic>[];
       return raw.map<Booking>((e) => Booking.fromJson(e as Map<String, dynamic>)).toList();
     } else {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'Buchungen konnten nicht geladen werden (${res.statusCode}).'),
+      throw _buildApiException(
+        res,
+        'Buchungen konnten nicht geladen werden.',
       );
     }
   }
@@ -379,7 +430,7 @@ class ApiService {
 
     final uri = Uri.parse('$baseUrl/bookings/update/$bookingId');
     final res = await _sendAuthorized(
-      (auth) => http.put(
+      (auth) => client.put(
         uri,
         headers: {'Content-Type': 'application/json', 'Authorization': auth},
         body: json.encode(payload),
@@ -389,8 +440,9 @@ class ApiService {
     if (res.statusCode == 200) {
       return true;
     } else {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'Update fehlgeschlagen - Versuchen Sie es später erneut.'),
+      throw _buildApiException(
+        res,
+        'Änderungen konnten nicht gespeichert werden.',
       );
     }
   }
@@ -399,14 +451,15 @@ class ApiService {
   static Future<void> deleteBooking(int id) async {
     final uri = Uri.parse('$baseUrl/bookings/delete/$id');
     final res = await _sendAuthorized(
-      (auth) => http.delete(uri, headers: {'Authorization': auth}),
+      (auth) => client.delete(uri, headers: {'Authorization': auth}),
     );
 
     if (res.statusCode == 200 || res.statusCode == 204) {
       return;
     } else {
-      throw ApiException(
-        _extractErrorMessage(res.body, 'Buchung konnte nicht gelöscht werden.'),
+      throw _buildApiException(
+        res,
+        'Buchung konnte nicht gelöscht werden.',
       );
     }
   }
@@ -424,7 +477,7 @@ class ApiService {
         if (token != null && token.isNotEmpty) {
           headers['Authorization'] = token.startsWith('Bearer ') ? token : 'Bearer $token';
         }
-        await http.post(
+        await client.post(
           uri,
           headers: headers,
           body: refreshToken != null ? jsonEncode({'refresh_token': refreshToken}) : jsonEncode({}),

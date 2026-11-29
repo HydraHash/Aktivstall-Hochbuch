@@ -3,7 +3,9 @@ import 'package:intl/intl.dart';
 import '../config/brand.dart';
 import '../models/booking.dart';
 import '../services/api_service.dart';
+import '../utils/app_feedback.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/feedback_widgets.dart';
 import '../utils/picker_utils.dart';
 import 'login_screen.dart';
 
@@ -16,6 +18,7 @@ class MyBookingsScreen extends StatefulWidget {
 
 class _MyBookingsScreenState extends State<MyBookingsScreen> {
   bool _loading = true;
+  String? _loadError;
   List<Booking> _bookings = [];
 
   @override
@@ -25,7 +28,10 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
   }
 
   Future<void> _loadMyBookings() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final bookings = await ApiService.getMyBookings();
       // Sort by start time ascending, and only keep future ones
@@ -41,17 +47,22 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
     } on AuthException {
       if (mounted) {
         setState(() => _loading = false);
+        AppFeedback.showWarning(context, 'Sitzung abgelaufen. Bitte erneut anmelden.');
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const LoginScreen()),
           (Route<dynamic> route) => false,
         );
       }
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
-        setState(() => _loading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Buchungen konnten nicht geladen werden: $e')),
-        );
+        setState(() {
+          _loading = false;
+          _loadError = AppFeedback.formatError(
+            e,
+            stackTrace: st,
+            contextLabel: 'MyBookings',
+          );
+        });
       }
     }
   }
@@ -97,27 +108,20 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
       await ApiService.deleteBooking(booking.id);
       setState(() => _bookings.removeWhere((b) => b.id == booking.id));
       
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Buchung erfolgreich gelöscht.'))
-        );
+      if (mounted) {
+        AppFeedback.showSuccess(context, 'Buchung erfolgreich gelöscht.');
       }
     } on AuthException {
       if (mounted) {
+        AppFeedback.showWarning(context, 'Sitzung abgelaufen. Bitte erneut anmelden.');
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const LoginScreen()),
           (Route<dynamic> route) => false,
         );
       }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.toString()),
-            backgroundColor: Colors.red.shade800,
-            behavior: SnackBarBehavior.floating,
-          )
-        );
+    } catch (e, st) {
+      if (mounted) {
+        AppFeedback.showError(context, e, stackTrace: st, contextLabel: 'DeleteBooking');
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -125,258 +129,17 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
   }
 
   Future<void> _showEditSheet(Booking booking) async {
-    // Initialize local state with current booking data
-    DateTime selectedDate = booking.start.toLocal();
-    TimeOfDay startTime = TimeOfDay.fromDateTime(booking.start.toLocal());
-    TimeOfDay endTime = TimeOfDay.fromDateTime(booking.end.toLocal());
-    bool exclusive = booking.exclusive;
+    final updated = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => _EditBookingSheet(booking: booking),
+    );
 
-    final riderCtrl = TextEditingController(text: booking.nameRider);
-    final horseCtrl = TextEditingController(text: booking.nameHorse);
-    final usageCtrl = TextEditingController(text: booking.descUsage);
-    final detailsCtrl = TextEditingController(text: booking.details);
-
-    bool isSaving = false;
-    String? validationError;
-
-    try {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true, // Crucial for forms so the keyboard pushes it up
-        useSafeArea: true,
-        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-        builder: (ctx) => StatefulBuilder(
-          builder: (BuildContext modalContext, StateSetter setModalState) {
-            final fmtDate = DateFormat('EEEE, dd.MM.yyyy', 'de_DE');
-            final mq = MediaQuery.of(ctx);
-
-            return SafeArea(
-              top: false,
-              child: Padding(
-                // Adds padding for the keyboard and system navigation bar
-                padding: EdgeInsets.only(
-                  bottom: mq.viewInsets.bottom + 16,
-                  left: 16,
-                  right: 16,
-                  top: 16,
-                ),
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Buchung bearbeiten', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                      const SizedBox(height: 16),
-
-                      // --- DATE AND TIME CONTROLS ---
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.calendar_today),
-                        title: const Text('Datum'),
-                        subtitle: Text(fmtDate.format(selectedDate)),
-                        onTap: () async {
-                          final newDate = await showDatePicker(
-                            context: modalContext,
-                            initialDate: selectedDate,
-                            firstDate: DateTime.now().subtract(const Duration(days: 1)),
-                            lastDate: DateTime.now().add(const Duration(days: 365)),
-                          );
-                          if (newDate != null) {
-                            setModalState(() {
-                              selectedDate = newDate;
-                              validationError = null;
-                            });
-                          }
-                        },
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.access_time),
-                              title: const Text('Start'),
-                              subtitle: Text(startTime.format(modalContext)),
-                              onTap: () async {
-                                final newTime = await showNumericTimePicker(
-                                  context: modalContext,
-                                  title: 'Startzeit anpassen',
-                                  initial: startTime,
-                                );
-                                if (newTime != null) {
-                                  setModalState(() {
-                                    startTime = newTime;
-                                    validationError = null;
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                          Expanded(
-                            child: ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.access_time_filled),
-                              title: const Text('Ende'),
-                              subtitle: Text(endTime.format(modalContext)),
-                              onTap: () async {
-                                final newTime = await showNumericTimePicker(
-                                  context: modalContext,
-                                  title: 'Endzeit anpassen',
-                                  initial: endTime,
-                                );
-                                if (newTime != null) {
-                                  setModalState(() {
-                                    endTime = newTime;
-                                    validationError = null;
-                                  });
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const Divider(),
-
-                      // --- TEXT FIELDS ---
-                      TextField(controller: riderCtrl, decoration: const InputDecoration(labelText: 'Name Reiter')),
-                      const SizedBox(height: 8),
-                      TextField(controller: horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
-                      const SizedBox(height: 8),
-                      TextField(controller: usageCtrl, decoration: const InputDecoration(labelText: 'Zweck / Nutzung')),
-                      const SizedBox(height: 8),
-                      TextField(
-                        controller: detailsCtrl,
-                        decoration: const InputDecoration(labelText: 'Details (optional)'),
-                        maxLines: 3,
-                      ),
-                      const SizedBox(height: 8),
-
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: exclusive,
-                        onChanged: (v) => setModalState(() => exclusive = v ?? false),
-                        title: Text(booking.objectId == 1 ? 'Halle exklusiv benötigt' : 'Reitplatz exklusiv benötigt'),
-                        controlAffinity: ListTileControlAffinity.leading,
-                      ),
-
-                      if (validationError != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          validationError!,
-                          style: TextStyle(color: Colors.red.shade800, fontWeight: FontWeight.w600),
-                        ),
-                      ],
-
-                      const SizedBox(height: 16),
-
-                      // --- SAVE BUTTON ---
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Brand.primary,
-                            foregroundColor: Colors.white,
-                            minimumSize: const Size.fromHeight(48),
-                          ),
-                          onPressed: isSaving
-                              ? null
-                              : () async {
-                                  // Combine Date and TimeOfDay
-                                  final newStartLocal = DateTime(
-                                    selectedDate.year,
-                                    selectedDate.month,
-                                    selectedDate.day,
-                                    startTime.hour,
-                                    startTime.minute,
-                                  );
-                                  final newEndLocal = DateTime(
-                                    selectedDate.year,
-                                    selectedDate.month,
-                                    selectedDate.day,
-                                    endTime.hour,
-                                    endTime.minute,
-                                  );
-
-                                  if (!newEndLocal.isAfter(newStartLocal)) {
-                                    setModalState(() => validationError = 'Endzeit muss nach Startzeit sein!');
-                                    return;
-                                  }
-
-                                  final durationMin = newEndLocal.difference(newStartLocal).inMinutes;
-                                  if (durationMin < 15 || durationMin > 240) {
-                                    setModalState(() => validationError = 'Dauer muss 15-240 Min sein!');
-                                    return;
-                                  }
-
-                                  setModalState(() {
-                                    isSaving = true;
-                                    validationError = null;
-                                  });
-
-                                  try {
-                                    await ApiService.updateBooking(
-                                      bookingId: booking.id,
-                                      objectId: booking.objectId, // Keep the same object
-                                      startUtc: newStartLocal.toUtc(),
-                                      endUtc: newEndLocal.toUtc(),
-                                      exclusive: exclusive,
-                                      nameRider: riderCtrl.text,
-                                      nameHorse: horseCtrl.text,
-                                      descUsage: usageCtrl.text,
-                                      details: detailsCtrl.text,
-                                    );
-
-                                    if (modalContext.mounted) {
-                                      Navigator.pop(modalContext); // Close the sheet
-                                    }
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Änderungen gespeichert!')),
-                                      );
-                                      _loadMyBookings(); // Refresh the list
-                                    }
-                                  } on AuthException {
-                                    if (modalContext.mounted) {
-                                      Navigator.pop(modalContext);
-                                    }
-                                    if (mounted) {
-                                      Navigator.of(context).pushAndRemoveUntil(
-                                        MaterialPageRoute(builder: (context) => const LoginScreen()),
-                                        (Route<dynamic> route) => false,
-                                      );
-                                    }
-                                  } catch (e) {
-                                    if (modalContext.mounted) {
-                                      setModalState(() => validationError = '$e');
-                                    }
-                                  } finally {
-                                    if (modalContext.mounted) {
-                                      setModalState(() => isSaving = false);
-                                    }
-                                  }
-                                },
-                          child: isSaving
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                                )
-                              : const Text('Speichern', style: TextStyle(fontWeight: FontWeight.w600)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      );
-    } finally {
-      riderCtrl.dispose();
-      horseCtrl.dispose();
-      usageCtrl.dispose();
-      detailsCtrl.dispose();
+    if (updated == true && mounted) {
+      AppFeedback.showSuccess(context, 'Änderungen gespeichert!');
+      _loadMyBookings();
     }
   }
   @override
@@ -389,7 +152,13 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
       appBar: AppBar(title: const Text('Meine Buchungen')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
+          : _loadError != null && _bookings.isEmpty
+              ? ErrorRetryView(
+                  title: 'Buchungen nicht verfügbar',
+                  message: _loadError!,
+                  onRetry: _loadMyBookings,
+                )
+              : RefreshIndicator(
               onRefresh: _loadMyBookings,
               child: ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8),
@@ -466,6 +235,263 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
           ],
         ),
         isThreeLine: true,
+      ),
+    );
+  }
+}
+
+class _EditBookingSheet extends StatefulWidget {
+  final Booking booking;
+  const _EditBookingSheet({required this.booking});
+
+  @override
+  State<_EditBookingSheet> createState() => _EditBookingSheetState();
+}
+
+class _EditBookingSheetState extends State<_EditBookingSheet> {
+  late DateTime _selectedDate;
+  late TimeOfDay _startTime;
+  late TimeOfDay _endTime;
+  late bool _exclusive;
+  late final TextEditingController _riderCtrl;
+  late final TextEditingController _horseCtrl;
+  late final TextEditingController _usageCtrl;
+  late final TextEditingController _detailsCtrl;
+
+  bool _isSaving = false;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    final b = widget.booking;
+    _selectedDate = b.start.toLocal();
+    _startTime = TimeOfDay.fromDateTime(b.start.toLocal());
+    _endTime = TimeOfDay.fromDateTime(b.end.toLocal());
+    _exclusive = b.exclusive;
+    _riderCtrl = TextEditingController(text: b.nameRider);
+    _horseCtrl = TextEditingController(text: b.nameHorse);
+    _usageCtrl = TextEditingController(text: b.descUsage);
+    _detailsCtrl = TextEditingController(text: b.details);
+  }
+
+  @override
+  void dispose() {
+    _riderCtrl.dispose();
+    _horseCtrl.dispose();
+    _usageCtrl.dispose();
+    _detailsCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final newStartLocal = DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      _startTime.hour,
+      _startTime.minute,
+    );
+    final newEndLocal = DateTime(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.day,
+      _endTime.hour,
+      _endTime.minute,
+    );
+
+    if (!newEndLocal.isAfter(newStartLocal)) {
+      setState(() => _validationError = 'Endzeit muss nach Startzeit sein!');
+      return;
+    }
+
+    final durationMin = newEndLocal.difference(newStartLocal).inMinutes;
+    if (durationMin < 15 || durationMin > 240) {
+      setState(() => _validationError = 'Dauer muss 15-240 Min sein!');
+      return;
+    }
+
+    setState(() {
+      _isSaving = true;
+      _validationError = null;
+    });
+
+    try {
+      await ApiService.updateBooking(
+        bookingId: widget.booking.id,
+        objectId: widget.booking.objectId,
+        startUtc: newStartLocal.toUtc(),
+        endUtc: newEndLocal.toUtc(),
+        exclusive: _exclusive,
+        nameRider: _riderCtrl.text,
+        nameHorse: _horseCtrl.text,
+        descUsage: _usageCtrl.text,
+        details: _detailsCtrl.text,
+      );
+
+      if (mounted) {
+        Navigator.pop(context, true);
+      }
+    } on AuthException {
+      if (mounted) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (context) => const LoginScreen()),
+          (Route<dynamic> route) => false,
+        );
+      }
+    } catch (e, st) {
+      if (mounted) {
+        setState(() {
+          _validationError = AppFeedback.formatError(
+            e,
+            stackTrace: st,
+            contextLabel: 'UpdateBooking',
+          );
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fmtDate = DateFormat('EEEE, dd.MM.yyyy', 'de_DE');
+    final mq = MediaQuery.of(context);
+
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: mq.viewInsets.bottom + 16,
+          left: 16,
+          right: 16,
+          top: 16,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Buchung bearbeiten', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 16),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.calendar_today),
+                title: const Text('Datum'),
+                subtitle: Text(fmtDate.format(_selectedDate)),
+                onTap: () async {
+                  final newDate = await showDatePicker(
+                    context: context,
+                    initialDate: _selectedDate,
+                    firstDate: DateTime.now().subtract(const Duration(days: 1)),
+                    lastDate: DateTime.now().add(const Duration(days: 365)),
+                  );
+                  if (newDate != null) {
+                    setState(() {
+                      _selectedDate = newDate;
+                      _validationError = null;
+                    });
+                  }
+                },
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.access_time),
+                      title: const Text('Start'),
+                      subtitle: Text(_startTime.format(context)),
+                      onTap: () async {
+                        final newTime = await showNumericTimePicker(
+                          context: context,
+                          title: 'Startzeit anpassen',
+                          initial: _startTime,
+                        );
+                        if (newTime != null) {
+                          setState(() {
+                            _startTime = newTime;
+                            _validationError = null;
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.access_time_filled),
+                      title: const Text('Ende'),
+                      subtitle: Text(_endTime.format(context)),
+                      onTap: () async {
+                        final newTime = await showNumericTimePicker(
+                          context: context,
+                          title: 'Endzeit anpassen',
+                          initial: _endTime,
+                        );
+                        if (newTime != null) {
+                          setState(() {
+                            _endTime = newTime;
+                            _validationError = null;
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(),
+              TextField(controller: _riderCtrl, decoration: const InputDecoration(labelText: 'Name Reiter')),
+              const SizedBox(height: 8),
+              TextField(controller: _horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
+              const SizedBox(height: 8),
+              TextField(controller: _usageCtrl, decoration: const InputDecoration(labelText: 'Zweck / Nutzung')),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _detailsCtrl,
+                decoration: const InputDecoration(labelText: 'Details (optional)'),
+                maxLines: 3,
+              ),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _exclusive,
+                onChanged: (v) => setState(() => _exclusive = v ?? false),
+                title: Text(widget.booking.objectId == 1 ? 'Halle exklusiv benötigt' : 'Reitplatz exklusiv benötigt'),
+                controlAffinity: ListTileControlAffinity.leading,
+              ),
+              if (_validationError != null) ...[
+                const SizedBox(height: 10),
+                InlineErrorBanner(
+                  message: _validationError!,
+                  onDismiss: () => setState(() => _validationError = null),
+                ),
+              ],
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Brand.primary,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                  ),
+                  onPressed: _isSaving ? null : _save,
+                  child: _isSaving
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                        )
+                      : const Text('Speichern', style: TextStyle(fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

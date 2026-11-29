@@ -3,7 +3,9 @@ import 'package:table_calendar/table_calendar.dart';
 import 'package:intl/intl.dart';
 import '../services/api_service.dart';
 import '../models/booking.dart';
+import '../utils/app_feedback.dart';
 import '../widgets/app_drawer.dart';
+import '../widgets/feedback_widgets.dart';
 import '../utils/picker_utils.dart';
 import 'login_screen.dart';
 
@@ -19,6 +21,7 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
   CalendarFormat _format = CalendarFormat.twoWeeks; // show 2 weeks
   Map<DateTime, List<Booking>> _events = {};
   bool _loading = true;
+  String? _loadError;
 
   @override
   void initState() {
@@ -46,7 +49,10 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
   }
 
   Future<void> _loadBookingsForWeek(DateTime anyDateInWeek) async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     final weekAnchorDates = [
       DateTime(anyDateInWeek.year, anyDateInWeek.month, anyDateInWeek.day - 7),
       _dateOnly(anyDateInWeek),
@@ -54,26 +60,21 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
     ];
 
     try {
-      final results = await Future.wait(
-        weekAnchorDates.map((d) {
-          final map = isoWeekYear(d);
-          return ApiService.getBookingsForWeek(
-            year: map['year']!,
-            week: map['week']!,
-            objectId: 2,
-          );
-        }),
+      final startMap = isoWeekYear(weekAnchorDates.first);
+      final fetchedBookings = await ApiService.getBookingsForWeek(
+        year: startMap['year']!,
+        week: startMap['week']!,
+        objectId: 2,
+        weeks: 3,
       );
 
       final Map<DateTime, List<Booking>> ev = {};
-      for (final weekBookings in results) {
-        for (final b in weekBookings) {
-          final localStart = b.start.toLocal();
-          final key = _dateOnly(localStart);
-          final list = ev.putIfAbsent(key, () => []);
-          if (!list.any((existing) => existing.id == b.id)) {
-            list.add(b);
-          }
+      for (final b in fetchedBookings) {
+        final localStart = b.start.toLocal();
+        final key = _dateOnly(localStart);
+        final list = ev.putIfAbsent(key, () => []);
+        if (!list.any((existing) => existing.id == b.id)) {
+          list.add(b);
         }
       }
       for (final list in ev.values) {
@@ -97,17 +98,27 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
     } on AuthException {
       if (mounted) {
         setState(() => _loading = false);
+        AppFeedback.showWarning(context, 'Sitzung abgelaufen. Bitte erneut anmelden.');
         Navigator.of(context).pushAndRemoveUntil(
           MaterialPageRoute(builder: (context) => const LoginScreen()),
           (Route<dynamic> route) => false,
         );
       }
-    } catch (e) {
+    } catch (e, st) {
       if (mounted) {
-        setState(() => _loading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Belegungsplan konnte nicht geladen werden: $e')),
-        );
+        final msg = AppFeedback.formatError(e, stackTrace: st, contextLabel: 'CalendarReitplatz');
+        setState(() {
+          _loading = false;
+          if (_events.isEmpty) _loadError = msg;
+        });
+        if (_events.isNotEmpty) {
+          AppFeedback.showError(
+            context,
+            msg,
+            actionLabel: 'Erneut',
+            onAction: () => _loadBookingsForWeek(anyDateInWeek),
+          );
+        }
       }
     }
   }
@@ -216,13 +227,13 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
         final endLocal = DateTime(pickedDate.year, pickedDate.month, pickedDate.day, newEnd.hour, newEnd.minute);
 
         if (!endLocal.isAfter(startLocal)) {
-          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Endzeit muss nach Startzeit sein!')));
+          if (mounted) AppFeedback.showWarning(context, 'Endzeit muss nach Startzeit sein!');
           break; 
         }
 
         final durationMin = endLocal.difference(startLocal).inMinutes;
         if (durationMin < 15 || durationMin > 240) {
-          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Dauer muss 15-240 Min sein!')));
+          if (mounted) AppFeedback.showWarning(context, 'Dauer muss 15–240 Minuten sein!');
           break; 
         }
 
@@ -414,10 +425,25 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
               // refresh authoritative data for week
               await _loadBookingsForWeek(_focusedDay);
 
-              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Buchung erfolgreich.')));
-            } catch (e) {
-              // Show the server message if available; the exception will contain response body in many cases
-              if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Buchung nicht erfolgreich: $e')));
+              if (mounted) AppFeedback.showSuccess(context, 'Buchung erfolgreich.');
+            } on AuthException {
+              if (mounted) {
+                AppFeedback.showWarning(context, 'Sitzung abgelaufen. Bitte erneut anmelden.');
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  (route) => false,
+                );
+              }
+            } catch (e, st) {
+              if (mounted) {
+                setState(() => _loading = false);
+                final msg = AppFeedback.formatError(e, stackTrace: st, contextLabel: 'CreateBooking');
+                if (AppFeedback.isConflictError(e)) {
+                  await AppFeedback.showConflictDialog(context, message: msg);
+                } else {
+                  AppFeedback.showError(context, msg);
+                }
+              }
             } finally {
               if (mounted) setState(() => _loading = false);
             }
@@ -587,7 +613,13 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : Column(
+          : _loadError != null && _events.isEmpty
+              ? ErrorRetryView(
+                  title: 'Belegungsplan nicht verfügbar',
+                  message: _loadError!,
+                  onRetry: () => _loadBookingsForWeek(_focusedDay),
+                )
+              : Column(
               children: [
                 // bigger calendar area for better vertical visibility
                 SizedBox(

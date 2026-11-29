@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:aktivstall_app/screens/bookings_screen.dart';
 import 'package:aktivstall_app/screens/calendar_screen.dart';
+import 'package:aktivstall_app/screens/home_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
 
 Widget _wrapWithApp(Widget home) {
@@ -51,7 +52,7 @@ void main() {
 
     ApiService.client = MockClient((http.Request request) async {
       if (request.url.path == '/v2/bookings') {
-        expect(request.url.queryParameters['weeks'], '1');
+        expect(request.url.queryParameters['weeks'], '3');
         expect(request.url.queryParameters['object_id'], '1');
         return http.Response(
           jsonEncode({
@@ -150,7 +151,7 @@ void main() {
     expect(find.text('Pferd: Luna'), findsOneWidget);
   });
 
-  testWidgets('Create booking conflict (409) displays backend German message in SnackBar',
+  testWidgets('Create booking conflict (409) displays conflict dialog with backend German message',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({'token': 'valid-jwt'});
 
@@ -196,7 +197,10 @@ void main() {
     await tester.tap(find.text('Buchen'));
     await tester.pumpAndSettle();
 
+    expect(find.text('Zeitraum nicht verfügbar'), findsOneWidget);
     expect(find.textContaining('Zeitfenster ist bereits exklusiv belegt.'), findsOneWidget);
+    await tester.tap(find.text('Verstanden'));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('MyBookingsScreen edit sheet validates times, updates booking with details, and deletes booking',
@@ -329,5 +333,89 @@ void main() {
 
     expect(deletedOnServer, isTrue);
     expect(find.text('Keine Buchungen für die Reithalle.'), findsOneWidget);
+  });
+
+  test('GET bookings retries automatically once on stale keep-alive ClientException', () async {
+    SharedPreferences.setMockInitialValues({'token': 'valid-jwt'});
+    int attempts = 0;
+
+    ApiService.client = MockClient((http.Request request) async {
+      attempts++;
+      if (attempts == 1) {
+        throw http.ClientException('Connection closed before full header was received', request.url);
+      }
+      return http.Response(
+        jsonEncode({
+          'success': true,
+          'code': 'ok',
+          'message': 'OK',
+          'data': [],
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+
+    final result = await ApiService.getBookingsForWeek(year: 2026, week: 49, objectId: 1, weeks: 3);
+    expect(attempts, 2);
+    expect(result, isEmpty);
+  });
+
+  testWidgets('HomeScreen upcoming count excludes currently ongoing booking', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({'token': 'valid-jwt'});
+    final now = DateTime.now();
+    final ongoingStart = now.subtract(const Duration(minutes: 20)).toUtc();
+    final ongoingEnd = now.add(const Duration(minutes: 40)).toUtc();
+    final futureStart = now.add(const Duration(hours: 2)).toUtc();
+    final futureEnd = now.add(const Duration(hours: 3)).toUtc();
+
+    ApiService.client = MockClient((http.Request request) async {
+      if (request.url.path == '/v2/bookings/my') {
+        return http.Response(
+          jsonEncode({'success': true, 'code': 'ok', 'message': 'OK', 'data': []}),
+          200,
+        );
+      }
+      if (request.url.path == '/v2/bookings') {
+        final isHalle = request.url.queryParameters['object_id'] == '1';
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'code': 'ok',
+            'message': 'OK',
+            'data': isHalle
+                ? [
+                    {
+                      'id': 1,
+                      'object_id': 1,
+                      'user_id': 1,
+                      'start_time': ongoingStart.toIso8601String(),
+                      'end_time': ongoingEnd.toIso8601String(),
+                      'exclusive': 0,
+                    },
+                    {
+                      'id': 2,
+                      'object_id': 1,
+                      'user_id': 2,
+                      'start_time': futureStart.toIso8601String(),
+                      'end_time': futureEnd.toIso8601String(),
+                      'exclusive': 0,
+                    },
+                  ]
+                : [],
+          }),
+          200,
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    await tester.pumpWidget(_wrapWithApp(const HomeScreen()));
+    await tester.pumpAndSettle();
+
+    // Ongoing booking is shown as "Aktuelle Belegung", and upcoming count only counts the 1 future booking
+    expect(find.textContaining('Aktuelle Belegung:'), findsOneWidget);
+    expect(find.text('Anstehende Buchungen heute: 1'), findsOneWidget);
+    expect(find.text('Anstehende Buchungen heute: 0'), findsOneWidget);
   });
 }
