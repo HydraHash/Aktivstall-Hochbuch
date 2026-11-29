@@ -295,8 +295,7 @@ void main() {
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Speichern'));
-    await tester.tap(find.text('Speichern'));
+    await tester.tap(find.byIcon(Icons.save));
     await tester.pumpAndSettle();
 
     expect(find.text('Endzeit muss nach Startzeit sein!'), findsOneWidget);
@@ -313,13 +312,13 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Name Reiter'), 'Moritz');
     await tester.enterText(find.widgetWithText(TextField, 'Details (optional)'), 'Hindernisse');
 
-    await tester.ensureVisible(find.text('Speichern'));
-    await tester.tap(find.text('Speichern'));
+    await tester.tap(find.byIcon(Icons.save));
     await tester.pumpAndSettle();
 
     expect(capturedUpdateBody, isNotNull);
     expect(capturedUpdateBody!['name_rider'], 'Moritz');
     expect(capturedUpdateBody!['details'], 'Hindernisse');
+    expect(find.text('Änderungen gespeichert!'), findsOneWidget);
     expect(find.text('Reiter: Moritz'), findsOneWidget);
     expect(find.text('Details: Hindernisse'), findsOneWidget);
 

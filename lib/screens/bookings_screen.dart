@@ -133,6 +133,7 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      showDragHandle: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (ctx) => _EditBookingSheet(booking: booking),
     );
@@ -360,133 +361,169 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
   Widget build(BuildContext context) {
     final fmtDate = DateFormat('EEEE, dd.MM.yyyy', 'de_DE');
     final mq = MediaQuery.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final availableHeight = mq.size.height - mq.padding.top - mq.viewInsets.bottom;
+    final maxSheetHeight = (availableHeight * 0.88).clamp(220.0, mq.size.height * 0.9);
 
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-          bottom: mq.viewInsets.bottom + 16,
-          left: 16,
-          right: 16,
-          top: 16,
-        ),
-        child: SingleChildScrollView(
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 150),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: mq.viewInsets.bottom),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxSheetHeight),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Buchung bearbeiten', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 16),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.calendar_today),
-                title: const Text('Datum'),
-                subtitle: Text(fmtDate.format(_selectedDate)),
-                onTap: () async {
-                  final newDate = await showDatePicker(
-                    context: context,
-                    initialDate: _selectedDate,
-                    firstDate: DateTime.now().subtract(const Duration(days: 1)),
-                    lastDate: DateTime.now().add(const Duration(days: 365)),
-                  );
-                  if (newDate != null) {
-                    setState(() {
-                      _selectedDate = newDate;
-                      _validationError = null;
-                    });
-                  }
-                },
-              ),
-              Row(
-                children: [
-                  Expanded(
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.access_time),
-                      title: const Text('Start'),
-                      subtitle: Text(_startTime.format(context)),
-                      onTap: () async {
-                        final newTime = await showNumericTimePicker(
-                          context: context,
-                          title: 'Startzeit anpassen',
-                          initial: _startTime,
-                        );
-                        if (newTime != null) {
-                          setState(() {
-                            _startTime = newTime;
-                            _validationError = null;
-                          });
-                        }
-                      },
+              // 1. PINNED HEADER WITH GREEN SAVE ICON & RED CLOSE ICON
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 8, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Buchung bearbeiten',
+                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.access_time_filled),
-                      title: const Text('Ende'),
-                      subtitle: Text(_endTime.format(context)),
-                      onTap: () async {
-                        final newTime = await showNumericTimePicker(
-                          context: context,
-                          title: 'Endzeit anpassen',
-                          initial: _endTime,
-                        );
-                        if (newTime != null) {
-                          setState(() {
-                            _endTime = newTime;
-                            _validationError = null;
-                          });
-                        }
-                      },
-                    ),
-                  ),
-                ],
-              ),
-              const Divider(),
-              TextField(controller: _riderCtrl, decoration: const InputDecoration(labelText: 'Name Reiter')),
-              const SizedBox(height: 8),
-              TextField(controller: _horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
-              const SizedBox(height: 8),
-              TextField(controller: _usageCtrl, decoration: const InputDecoration(labelText: 'Zweck / Nutzung')),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _detailsCtrl,
-                decoration: const InputDecoration(labelText: 'Details (optional)'),
-                maxLines: 3,
-              ),
-              const SizedBox(height: 8),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _exclusive,
-                onChanged: (v) => setState(() => _exclusive = v ?? false),
-                title: Text(widget.booking.objectId == 1 ? 'Halle exklusiv benötigt' : 'Reitplatz exklusiv benötigt'),
-                controlAffinity: ListTileControlAffinity.leading,
-              ),
-              if (_validationError != null) ...[
-                const SizedBox(height: 10),
-                InlineErrorBanner(
-                  message: _validationError!,
-                  onDismiss: () => setState(() => _validationError = null),
-                ),
-              ],
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Brand.primary,
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size.fromHeight(48),
-                  ),
-                  onPressed: _isSaving ? null : _save,
-                  child: _isSaving
-                      ? const SizedBox(
+                    if (_isSaving)
+                      const Padding(
+                        padding: EdgeInsets.all(12),
+                        child: SizedBox(
                           height: 20,
                           width: 20,
-                          child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                        )
-                      : const Text('Speichern', style: TextStyle(fontWeight: FontWeight.w600)),
+                          child: CircularProgressIndicator(
+                            color: Color(0xFF4F6F52),
+                            strokeWidth: 2.2,
+                          ),
+                        ),
+                      )
+                    else
+                      IconButton(
+                        icon: const Icon(Icons.save, color: Color(0xFF4F6F52)),
+                        iconSize: 30,
+                        tooltip: 'Speichern',
+                        onPressed: _save,
+                      ),
+                    IconButton(
+                      icon: Icon(Icons.close, color: scheme.error),
+                      iconSize: 30,
+                      tooltip: 'Schließen',
+                      onPressed: _isSaving ? null : () => Navigator.pop(context, false),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+
+              if (_validationError != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                  child: InlineErrorBanner(
+                    message: _validationError!,
+                    onDismiss: () => setState(() => _validationError = null),
+                  ),
+                ),
+
+              // 2. SCROLLABLE FORM BODY
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.calendar_today),
+                        title: const Text('Datum'),
+                        subtitle: Text(fmtDate.format(_selectedDate)),
+                        onTap: () async {
+                          final newDate = await showDatePicker(
+                            context: context,
+                            initialDate: _selectedDate,
+                            firstDate: DateTime.now().subtract(const Duration(days: 1)),
+                            lastDate: DateTime.now().add(const Duration(days: 365)),
+                          );
+                          if (newDate != null) {
+                            setState(() {
+                              _selectedDate = newDate;
+                              _validationError = null;
+                            });
+                          }
+                        },
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.access_time),
+                              title: const Text('Start'),
+                              subtitle: Text(_startTime.format(context)),
+                              onTap: () async {
+                                final newTime = await showNumericTimePicker(
+                                  context: context,
+                                  title: 'Startzeit anpassen',
+                                  initial: _startTime,
+                                );
+                                if (newTime != null) {
+                                  setState(() {
+                                    _startTime = newTime;
+                                    _validationError = null;
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                          Expanded(
+                            child: ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.access_time_filled),
+                              title: const Text('Ende'),
+                              subtitle: Text(_endTime.format(context)),
+                              onTap: () async {
+                                final newTime = await showNumericTimePicker(
+                                  context: context,
+                                  title: 'Endzeit anpassen',
+                                  initial: _endTime,
+                                );
+                                if (newTime != null) {
+                                  setState(() {
+                                    _endTime = newTime;
+                                    _validationError = null;
+                                  });
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(),
+                      TextField(controller: _riderCtrl, decoration: const InputDecoration(labelText: 'Name Reiter')),
+                      const SizedBox(height: 8),
+                      TextField(controller: _horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
+                      const SizedBox(height: 8),
+                      TextField(controller: _usageCtrl, decoration: const InputDecoration(labelText: 'Zweck / Nutzung')),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _detailsCtrl,
+                        decoration: const InputDecoration(labelText: 'Details (optional)'),
+                        minLines: 1,
+                        maxLines: 3,
+                      ),
+                      const SizedBox(height: 8),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _exclusive,
+                        onChanged: (v) => setState(() => _exclusive = v ?? false),
+                        title: Text(widget.booking.objectId == 1 ? 'Halle exklusiv benötigt' : 'Reitplatz exklusiv benötigt'),
+                        controlAffinity: ListTileControlAffinity.leading,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ],
