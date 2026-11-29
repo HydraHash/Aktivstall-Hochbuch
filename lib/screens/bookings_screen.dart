@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import '../config/brand.dart';
 import '../models/booking.dart';
 import '../services/api_service.dart';
 import '../utils/app_feedback.dart';
@@ -248,6 +247,7 @@ class _EditBookingSheet extends StatefulWidget {
 }
 
 class _EditBookingSheetState extends State<_EditBookingSheet> {
+  final _formKey = GlobalKey<FormState>();
   late DateTime _selectedDate;
   late TimeOfDay _startTime;
   late TimeOfDay _endTime;
@@ -281,6 +281,9 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
   }
 
   Future<void> _save() async {
+    final formValid = _formKey.currentState?.validate() ?? false;
+    if (!formValid) return;
+
     final newStartLocal = DateTime(
       _selectedDate.year,
       _selectedDate.month,
@@ -432,10 +435,12 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
               Flexible(
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+                  child: Form(
+                    key: _formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.calendar_today),
@@ -503,11 +508,41 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
                         ],
                       ),
                       const Divider(),
-                      TextField(controller: _riderCtrl, decoration: const InputDecoration(labelText: 'Name Reiter')),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: TextFormField(
+                              controller: _riderCtrl,
+                              decoration: const InputDecoration(labelText: 'Name Reiter'),
+                              validator: (v) {
+                                if (v == null || v.trim().isEmpty) return 'Bitte Reiter angeben.';
+                                return null;
+                              },
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: TextFormField(
+                              controller: _horseCtrl,
+                              decoration: const InputDecoration(labelText: 'Name Pferd'),
+                              validator: (v) {
+                                if (v == null || v.trim().isEmpty) return 'Bitte Pferd angeben.';
+                                return null;
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
                       const SizedBox(height: 8),
-                      TextField(controller: _horseCtrl, decoration: const InputDecoration(labelText: 'Name Pferd')),
-                      const SizedBox(height: 8),
-                      TextField(controller: _usageCtrl, decoration: const InputDecoration(labelText: 'Zweck / Nutzung')),
+                      TextFormField(
+                        controller: _usageCtrl,
+                        decoration: const InputDecoration(labelText: 'Zweck / Nutzung'),
+                        validator: (v) {
+                          if (v == null || v.trim().isEmpty) return 'Bitte Zweck / Nutzung angeben.';
+                          return null;
+                        },
+                      ),
                       const SizedBox(height: 8),
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
@@ -519,6 +554,7 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
                     ],
                   ),
                 ),
+              ),
               ),
             ],
           ),

@@ -55,7 +55,7 @@ void main() {
     expect(currentStart.day, 28);
   });
 
-  testWidgets('Bug 1.1 & 1.3: Serial booking flow enters interval dialog and switches intervals without crash',
+  testWidgets('Serial booking section expands inside CreateBookingSheet and switches intervals without crash',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues({'token': 'dummy'});
     await tester.pumpWidget(
@@ -75,45 +75,24 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Tap FAB to start booking creation flow
+    // Tap FAB to open CreateBookingSheet
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
 
-    // Step 0: Date Picker -> tap 'Weiter'
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
+    expect(find.text('Neue Buchung'), findsOneWidget);
+    expect(find.text('Serien-Buchung'), findsNothing);
 
-    // Step 1: Start time -> tap 'Weiter'
-    expect(find.text('Startzeit wählen:'), findsOneWidget);
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-
-    // Step 2: End time -> tap 'Weiter'
-    expect(find.text('Endzeit wählen:'), findsOneWidget);
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-
-    // Step 3: Metadata dialog -> test 'Zurück' goes back to End time (Bug 1.1)
-    expect(find.text('Weitere Angaben'), findsOneWidget);
-    await tester.tap(find.text('Zurück'));
-    await tester.pumpAndSettle();
-    expect(find.text('Endzeit wählen:'), findsOneWidget);
-
-    // Go forward to Metadata again
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-
-    // Enable serial booking and tap 'Weiter' -> must go to 'Serien-Buchung' (case 5), not 'Bestätigen' (Bug 1.1)
+    // Enable serial booking -> section expands inside the scrollable sheet
     await tester.ensureVisible(find.text('Serienbuchung anlegen'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Serienbuchung anlegen'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
 
     expect(find.text('Serien-Buchung'), findsOneWidget);
 
-    // Bug 1.3: Switch from 'Wöchentlich' (default '3x') to 'Monatlich' (only '2x' valid) -> must not throw AssertionError
+    // Switch from 'Wöchentlich' (default '3x') to 'Monatlich' (only '2x' valid) -> must not throw AssertionError
+    await tester.ensureVisible(find.text('Wöchentlich'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Wöchentlich'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Monatlich').last);

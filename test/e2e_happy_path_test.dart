@@ -222,11 +222,13 @@ void main() {
     );
     expect(find.byType(CalendarScreen), findsOneWidget);
 
-    // 3. Create a booking for tomorrow at 20:00–21:00
+    // 3. Create a booking for tomorrow at 20:00–21:00 via CreateBookingSheet
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
 
-    // Select tomorrow's day number in DatePicker if in same month, otherwise confirm default date
+    // Open DatePicker and select tomorrow if in same month
+    await tester.tap(find.text('Datum'));
+    await tester.pumpAndSettle();
     if (tomorrow.month == DateTime.now().month) {
       await tester.tap(find.text('${tomorrow.day}').last);
       await tester.pumpAndSettle();
@@ -234,6 +236,9 @@ void main() {
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
+    // Select Start time 20:00 (auto-sets End time to 21:00)
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
     final hourPicker = tester.widget<CupertinoPicker>(find.byKey(const Key('hour_wheel')));
     final minutePicker = tester.widget<CupertinoPicker>(find.byKey(const Key('minute_wheel')));
     hourPicker.scrollController!.jumpToItem(kBookingHours.indexOf(20));
@@ -242,18 +247,13 @@ void main() {
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
-    // Confirm default 21:00 end time
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-
     // Enter booking details
     await tester.enterText(find.widgetWithText(TextField, 'Name Reiter'), 'E2E-Reiter');
     await tester.enterText(find.widgetWithText(TextField, 'Name Pferd'), 'E2E-Pferd');
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextField, 'Zweck / Nutzung'), 'E2E-Test');
 
-    // Confirm booking
-    await tester.tap(find.text('Buchen'));
+    // Tap header Save icon -> directly submits booking
+    await tester.tap(find.byIcon(Icons.save));
     await pumpUntil(
       tester,
       () =>

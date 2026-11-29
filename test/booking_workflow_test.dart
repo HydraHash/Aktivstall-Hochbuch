@@ -111,36 +111,29 @@ void main() {
     await tester.pumpWidget(_wrapWithApp(const CalendarScreen()));
     await tester.pumpAndSettle();
 
-    // Open booking creation wizard
+    // Open CreateBookingSheet
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
 
-    // Step 0: Date picker -> confirm today
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
+    expect(find.text('Neue Buchung'), findsOneWidget);
 
-    // Step 1: Start time -> roll wheel to 18:00
+    // Pick Start time 18:00 (auto-sets End time to 19:00)
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
     await _selectWheelTime(tester, 18, 0);
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
 
-    // Step 2: End time -> default +1h (19:00) -> confirm
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-
-    // Step 3: Metadata dialog -> fill fields and check exclusive
+    // Fill metadata fields and check exclusive
     await tester.enterText(find.widgetWithText(TextField, 'Name Reiter'), 'Anna');
     await tester.enterText(find.widgetWithText(TextField, 'Name Pferd'), 'Luna');
-    await tester.enterText(find.widgetWithText(TextField, 'Kurz: Zweck / Nutzung'), 'Dressur');
+    await tester.enterText(find.widgetWithText(TextField, 'Zweck / Nutzung'), 'Dressur');
     await tester.ensureVisible(find.text('Ich benötige die Halle alleine'));
     await tester.tap(find.text('Ich benötige die Halle alleine'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
 
-    // Step 4: Confirmation dialog -> verify summary and tap 'Buchen'
-    expect(find.text('Bestätigen'), findsOneWidget);
-    await tester.tap(find.text('Buchen'));
+    // Tap header Save icon -> directly submits booking
+    await tester.tap(find.byIcon(Icons.save));
     await tester.pumpAndSettle();
 
     // Verify request payload sent to /v2/bookings/bulk
@@ -190,17 +183,18 @@ void main() {
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
 
-    // Step 0 -> Step 1 -> Step 2 -> Step 3 -> Step 4 ('Buchen')
-    await tester.tap(find.text('Weiter'));
+    // Select 10:00, fill required fields -> Save -> Conflict dialog
+    await tester.tap(find.text('Start'));
     await tester.pumpAndSettle();
     await _selectWheelTime(tester, 10, 0);
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Weiter'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Buchen'));
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name Reiter'), 'Anna');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name Pferd'), 'Luna');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Zweck / Nutzung'), 'Dressur');
+
+    await tester.tap(find.byIcon(Icons.save));
     await tester.pumpAndSettle();
 
     expect(find.text('Zeitraum nicht verfügbar'), findsOneWidget);
