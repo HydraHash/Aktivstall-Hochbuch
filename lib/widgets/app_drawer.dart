@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../screens/home_screen.dart';
 import '../screens/calendar_screen.dart';
 import '../screens/outside_calendar_screen.dart';
+import '../screens/abaeppeldienst_screen.dart';
 import '../screens/bookings_screen.dart';
 import '../screens/help_screen.dart';
 import '../screens/login_screen.dart';
@@ -41,6 +42,7 @@ class AppDrawer extends StatelessWidget {
             ListTile(leading: const Icon(Icons.dashboard), title: const Text("Dashboard"), onTap: () => _navigateTo(context, const HomeScreen())),
             ListTile(leading: const Icon(Icons.home), title: const Text("Reithalle Belegungsplan"), onTap: () => _navigateTo(context, const CalendarScreen())),
             ListTile(leading: const Icon(Icons.sunny), title: const Text("Reitplatz Belegungsplan"), onTap: () => _navigateTo(context, const OutsideCalendarScreen())),
+            ListTile(leading: const Icon(Icons.cleaning_services_outlined), title: const Text("Abäppeldienst"), onTap: () => _navigateTo(context, const AbaeppeldienstScreen())),
             ListTile(leading: const Icon(Icons.list_alt), title: const Text("Meine Buchungen"), onTap: () => _navigateTo(context, const MyBookingsScreen())),
             const Divider(),
             ListTile(leading: const Icon(Icons.help), title: const Text("Hilfe und Feedback"), onTap: () => _navigateTo(context, const HelpScreen())),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
 import '../models/booking.dart';
+import '../models/duty.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class AuthException implements Exception {
@@ -48,6 +49,7 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('token');
     await prefs.remove('refresh_token');
+    await prefs.remove('duty_display_name');
   }
 
   /// Extracts `data` from the v2 response envelope `{"success", "code", "message", "data"}`
@@ -461,6 +463,110 @@ class ApiService {
         res,
         'Buchung konnte nicht gelöscht werden.',
       );
+    }
+  }
+
+  // GET all Abäppeldienst duties for a given month (YYYY-MM) + last used name for current user
+  static Future<({List<Duty> duties, String? lastUsedName})> getDutiesForMonth({
+    required int year,
+    required int month,
+  }) async {
+    final monthStr = '$year-${month.toString().padLeft(2, '0')}';
+    final uri = Uri.parse('$baseUrl/duties?month=$monthStr');
+    final res = await _sendAuthorized(
+      (auth) => client.get(uri, headers: {'Authorization': auth}),
+      retryOnConnectionClosed: true,
+    );
+
+    if (res.statusCode == 200) {
+      final data = _unwrapData(res.body);
+      List rawDuties = <dynamic>[];
+      String? lastUsedName;
+
+      if (data is Map<String, dynamic>) {
+        if (data['duties'] is List) {
+          rawDuties = data['duties'] as List;
+        }
+        final rawName = data['last_used_name'];
+        if (rawName is String && rawName.trim().isNotEmpty) {
+          lastUsedName = rawName.trim();
+        }
+      } else if (data is List) {
+        rawDuties = data;
+      }
+
+      final duties = rawDuties
+          .map<Duty>((e) => Duty.fromJson(e as Map<String, dynamic>))
+          .toList();
+      return (duties: duties, lastUsedName: lastUsedName);
+    } else {
+      throw _buildApiException(res, 'Abäppeldienst konnte nicht geladen werden.');
+    }
+  }
+
+  // POST claim a single exclusive day for Abäppeldienst
+  static Future<Duty> claimDuty({
+    required DateTime date,
+    required String name,
+    required String estimatedTime,
+    String? initials,
+  }) async {
+    final dateStr =
+        '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    final trimmedName = name.trim();
+    final resolvedInitials = (initials != null && initials.trim().isNotEmpty)
+        ? initials.trim().toUpperCase()
+        : computeDutyInitials(trimmedName);
+    final normalizedTime = normalizeDutyTime(estimatedTime) ?? estimatedTime.trim();
+
+    final uri = Uri.parse('$baseUrl/duties');
+    final res = await _sendAuthorized(
+      (auth) => client.post(
+        uri,
+        headers: {'Content-Type': 'application/json', 'Authorization': auth},
+        body: jsonEncode({
+          'duty_date': dateStr,
+          'name': trimmedName,
+          'initials': resolvedInitials,
+          'estimated_time': normalizedTime,
+        }),
+      ),
+    );
+
+    if (res.statusCode == 200 || res.statusCode == 201) {
+      final data = _unwrapData(res.body);
+      if (data is Map<String, dynamic>) {
+        final parsed = Duty.fromJson(data);
+        if (parsed.estimatedTime == null && normalizedTime.isNotEmpty) {
+          return Duty(
+            id: parsed.id,
+            dutyDate: parsed.dutyDate,
+            userId: parsed.userId,
+            name: parsed.name,
+            initials: parsed.initials,
+            isOwn: parsed.isOwn,
+            estimatedTime: normalizedTime,
+          );
+        }
+        return parsed;
+      }
+      throw ApiException('Ungültige Serverantwort beim Speichern des Dienstes.');
+    } else {
+      throw _buildApiException(res, 'Dienst konnte nicht übernommen werden.');
+    }
+  }
+
+  // DELETE release own claimed Abäppeldienst by ID
+  static Future<void> deleteDuty(int id) async {
+    final uri = Uri.parse('$baseUrl/duties/delete/$id');
+    final res = await _sendAuthorized(
+      (auth) => client.delete(uri, headers: {'Authorization': auth}),
+    );
+
+    if (res.statusCode == 200 || res.statusCode == 204) {
+      return;
+    } else {
+      throw _buildApiException(res, 'Dienst konnte nicht abgegeben werden.');
     }
   }
 

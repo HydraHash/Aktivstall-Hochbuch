@@ -83,6 +83,10 @@ class AppFeedback {
         return 'Maximale Belegung in diesem Zeitraum erreicht.';
       case 'slot_past_date':
         return 'Startzeit darf nicht in der Vergangenheit liegen.';
+      case 'duty_already_claimed':
+        return 'Dieser Tag wurde bereits von jemand anderem übernommen.';
+      case 'duty_past_date':
+        return 'Vergangene Tage können nicht gebucht oder geändert werden.';
       case 'invalid_credentials':
         return 'E-Mail oder Passwort falsch.';
       case 'invalid_registration_code':
@@ -99,7 +103,9 @@ class AppFeedback {
       return error.statusCode == 409 ||
           error.code == 'slot_exclusive_conflict' ||
           error.code == 'slot_capacity_full' ||
-          error.code == 'slot_past_date';
+          error.code == 'slot_past_date' ||
+          error.code == 'duty_already_claimed' ||
+          error.code == 'duty_past_date';
     }
     return false;
   }
