@@ -252,6 +252,61 @@ class AppFeedback {
       ),
     );
   }
+
+  /// Informational popup highlighting when 3 or more bookings already overlap the chosen timeslot.
+  /// Returns `true` if the user chooses to proceed anyway.
+  static Future<bool> showOccupancyInfoDialog(
+    BuildContext context, {
+    required int existingCount,
+    bool isSerial = false,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: _warningColor.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.groups_rounded, color: _warningColor, size: 22),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'Hinweis zur Auslastung',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          isSerial
+              ? 'In mindestens einem gewählten Zeitraum bestehen bereits $existingCount gleichzeitige Buchungen. Möchten Sie trotzdem buchen?'
+              : 'In diesem Zeitraum bestehen bereits $existingCount gleichzeitige Buchungen. Möchten Sie trotzdem buchen?',
+          style: const TextStyle(height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Abbrechen'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Brand.primary,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Trotzdem buchen'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
 }
 
 class _TopToastOverlay extends StatefulWidget {

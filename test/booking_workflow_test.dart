@@ -9,10 +9,12 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:aktivstall_app/models/booking.dart';
 import 'package:aktivstall_app/screens/bookings_screen.dart';
 import 'package:aktivstall_app/screens/calendar_screen.dart';
 import 'package:aktivstall_app/screens/home_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
+import 'package:aktivstall_app/utils/booking_utils.dart';
 import 'package:aktivstall_app/utils/picker_utils.dart';
 
 Future<void> _selectWheelTime(WidgetTester tester, int hour, int minute) async {
@@ -414,5 +416,152 @@ void main() {
     expect(find.textContaining('Aktuelle Belegung:'), findsOneWidget);
     expect(find.text('Anstehende Buchungen heute: 1'), findsOneWidget);
     expect(find.text('Anstehende Buchungen heute: 0'), findsOneWidget);
+  });
+
+  test('maxConcurrentBookings computes exact sweep-line peak without double-counting back-to-back slots', () {
+    Booking makeBooking(int id, int startHour, int endHour) => Booking(
+          id: id,
+          objectId: 1,
+          userId: id,
+          start: DateTime(2026, 11, 30, startHour, 0),
+          end: DateTime(2026, 11, 30, endHour, 0),
+        );
+
+    // 2 bookings 14–15 and 2 bookings 15–16 -> peak for 14–16 is 2 (not 4)
+    final backToBack = [
+      makeBooking(1, 14, 15),
+      makeBooking(2, 14, 15),
+      makeBooking(3, 15, 16),
+      makeBooking(4, 15, 16),
+    ];
+    expect(
+      maxConcurrentBookings(
+        slotStart: DateTime(2026, 11, 30, 14, 0),
+        slotEnd: DateTime(2026, 11, 30, 16, 0),
+        existingBookings: backToBack,
+      ),
+      2,
+    );
+
+    // 4 simultaneous bookings 14–15 -> peak is 4 (or 3 if one is excluded)
+    final fourSimultaneous = [
+      makeBooking(1, 14, 15),
+      makeBooking(2, 14, 15),
+      makeBooking(3, 14, 15),
+      makeBooking(4, 14, 15),
+    ];
+    expect(
+      maxConcurrentBookings(
+        slotStart: DateTime(2026, 11, 30, 14, 0),
+        slotEnd: DateTime(2026, 11, 30, 15, 0),
+        existingBookings: fourSimultaneous,
+      ),
+      4,
+    );
+    expect(
+      maxConcurrentBookings(
+        slotStart: DateTime(2026, 11, 30, 14, 0),
+        slotEnd: DateTime(2026, 11, 30, 15, 0),
+        existingBookings: fourSimultaneous,
+        excludeBookingId: 4,
+      ),
+      3,
+    );
+  });
+
+  testWidgets('Occupancy popup warns with actual count when booking into slot with 3+ existing bookings',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({'token': 'valid-jwt'});
+    final now = DateTime.now();
+    final startUtc = DateTime(now.year, now.month, now.day, 18, 0).toUtc();
+    final endUtc = DateTime(now.year, now.month, now.day, 19, 0).toUtc();
+
+    bool submitted = false;
+    final existing = List.generate(
+      4,
+      (i) => {
+        'id': 10 + i,
+        'object_id': 1,
+        'user_id': 10 + i,
+        'start_time': startUtc.toIso8601String(),
+        'end_time': endUtc.toIso8601String(),
+        'name_rider': 'Reiter $i',
+        'name_horse': 'Pferd $i',
+        'desc_usage': 'Dressur',
+        'exclusive': 0,
+      },
+    );
+
+    ApiService.client = MockClient((http.Request request) async {
+      if (request.url.path == '/v2/bookings') {
+        return http.Response(
+          jsonEncode({'success': true, 'code': 'ok', 'message': 'OK', 'data': existing}),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (request.url.path == '/v2/bookings/bulk') {
+        submitted = true;
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'code': 'booking_created',
+            'message': 'OK',
+            'data': [
+              {
+                'id': 999,
+                'object_id': 1,
+                'user_id': 99,
+                'start_time': startUtc.toIso8601String(),
+                'end_time': endUtc.toIso8601String(),
+                'name_rider': 'Anna',
+                'name_horse': 'Luna',
+                'desc_usage': 'Dressur',
+                'exclusive': 0,
+              }
+            ],
+          }),
+          201,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    await tester.pumpWidget(_wrapWithApp(const CalendarScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Start'));
+    await tester.pumpAndSettle();
+    await _selectWheelTime(tester, 18, 0);
+    await tester.tap(find.text('Weiter'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name Reiter'), 'Anna');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Name Pferd'), 'Luna');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Zweck / Nutzung'), 'Dressur');
+
+    // First tap Save -> popup shows exact count (4) -> tap 'Abbrechen' -> should NOT submit
+    await tester.tap(find.byIcon(Icons.save));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Hinweis zur Auslastung'), findsOneWidget);
+    expect(
+      find.text('In diesem Zeitraum bestehen bereits 4 gleichzeitige Buchungen. Möchten Sie trotzdem buchen?'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen'));
+    await tester.pumpAndSettle();
+    expect(submitted, isFalse);
+
+    // Tap Save again -> tap 'Trotzdem buchen' -> submits booking
+    await tester.tap(find.byIcon(Icons.save));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Trotzdem buchen'));
+    await tester.pumpAndSettle();
+    expect(submitted, isTrue);
   });
 }

@@ -18,7 +18,6 @@ class CalendarScreen extends StatefulWidget {
 class _CalendarScreenState extends State<CalendarScreen> {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   DateTime _focusedDay = DateTime.now();
-  CalendarFormat _format = CalendarFormat.twoWeeks; // show 2 weeks
   Map<DateTime, List<Booking>> _events = {};
   bool _loading = true;
   String? _loadError;
@@ -129,6 +128,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       context: context,
       objectId: 1,
       initialFocusedDay: _focusedDay,
+      existingBookings: _events.values.expand((e) => e).toList(),
     );
 
     if (createdList != null && createdList.isNotEmpty && mounted) {
@@ -140,6 +140,18 @@ class _CalendarScreenState extends State<CalendarScreen> {
       });
       await _loadBookingsForWeek(_focusedDay);
       if (mounted) AppFeedback.showSuccess(context, 'Buchung erfolgreich.');
+    }
+  }
+
+  void _jumpToToday() {
+    final today = DateTime.now();
+    final prevWeek = isoWeekYear(_focusedDay);
+    final todayWeek = isoWeekYear(today);
+    setState(() {
+      _focusedDay = today;
+    });
+    if (prevWeek['year'] != todayWeek['year'] || prevWeek['week'] != todayWeek['week']) {
+      _loadBookingsForWeek(today);
     }
   }
 
@@ -164,16 +176,43 @@ class _CalendarScreenState extends State<CalendarScreen> {
                     SizedBox(
                       height: 260,
                       child: TableCalendar(
+                        locale: 'de_DE',
                         firstDay: DateTime.now().subtract(const Duration(days: 365)),
                         lastDay: DateTime.now().add(const Duration(days: 365)),
                         focusedDay: _focusedDay,
-                        calendarFormat: _format,
-                        availableCalendarFormats: const {
-                          CalendarFormat.twoWeeks: '2 Wochen',
-                          CalendarFormat.week: '1 Woche',
-                        },
+                        calendarFormat: CalendarFormat.twoWeeks,
+                        headerStyle: const HeaderStyle(
+                          formatButtonVisible: false,
+                        ),
+                        calendarBuilders: CalendarBuilders(
+                          headerTitleBuilder: (context, day) {
+                            return Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    DateFormat.yMMMM('de_DE').format(day),
+                                    style: const TextStyle(fontSize: 17),
+                                  ),
+                                ),
+                                OutlinedButton(
+                                  onPressed: _jumpToToday,
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    side: const BorderSide(color: Colors.black54),
+                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                  ),
+                                  child: const Text(
+                                    'Heute',
+                                    style: TextStyle(fontSize: 14, color: Colors.black87),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                         startingDayOfWeek: StartingDayOfWeek.monday,
-                        onFormatChanged: (f) => setState(() => _format = f),
                         selectedDayPredicate: (d) => isSameDay(d, _focusedDay),
                         onDaySelected: (selected, focused) {
                           final prevWeek = isoWeekYear(_focusedDay);

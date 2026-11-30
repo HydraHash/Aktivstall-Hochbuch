@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../models/booking.dart';
 import '../services/api_service.dart';
 import '../utils/app_feedback.dart';
+import '../utils/booking_utils.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/feedback_widgets.dart';
 import '../utils/picker_utils.dart';
@@ -67,32 +68,66 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
   }
 
   Future<void> _confirmDelete(Booking booking) async {
-    final fmt = DateFormat('EEE dd.MM.yyyy HH:mm', 'de_DE');
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Buchung löschen?'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
+    final fmtDate = DateFormat('EEE, dd.MM.yyyy', 'de_DE');
+    final fmtTime = DateFormat('HH:mm');
+
+    Widget listRow(String label, String value) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Datum: ${fmt.format(booking.start)} – ${fmt.format(booking.end)}'),
-            if ((booking.nameRider ?? '').isNotEmpty) Text('Reiter: ${booking.nameRider}'),
-            if ((booking.nameHorse ?? '').isNotEmpty) Text('Pferd: ${booking.nameHorse}'),
-            if ((booking.descUsage ?? '').isNotEmpty) Text('Verwendung: ${booking.descUsage}'),
-            const SizedBox(height: 16),
-            const Text('Wollen Sie diese Buchung wirklich entfernen?'),
+            const Text('• ', style: TextStyle(color: Colors.black54)),
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '$label: ', style: const TextStyle(color: Colors.black54)),
+                    TextSpan(
+                      text: value,
+                      style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.black87),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Abbrechen')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(c, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent),
-            child: const Text('Löschen'),
+      );
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) {
+        final scheme = Theme.of(c).colorScheme;
+        return AlertDialog(
+          title: const Text('Buchung löschen?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              listRow('Datum', fmtDate.format(booking.start)),
+              listRow('Uhrzeit', '${fmtTime.format(booking.start)} – ${fmtTime.format(booking.end)} Uhr'),
+              if ((booking.nameHorse ?? '').isNotEmpty) listRow('Pferd', booking.nameHorse!),
+              if ((booking.descUsage ?? '').isNotEmpty) listRow('Verwendung', booking.descUsage!),
+            ],
           ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Abbrechen'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(c, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: scheme.error,
+                foregroundColor: scheme.onError,
+              ),
+              child: const Text('Löschen'),
+            ),
+          ],
+        );
+      },
     );
 
     if (confirmed == true) {
@@ -313,7 +348,7 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
 
     final durationMin = newEndLocal.difference(newStartLocal).inMinutes;
     if (durationMin < 15 || durationMin > 240) {
-      setState(() => _validationError = 'Dauer muss 15-240 Min sein!');
+      setState(() => _validationError = 'Dauer muss zwischen 15-240 Min sein!');
       return;
     }
 
@@ -321,6 +356,36 @@ class _EditBookingSheetState extends State<_EditBookingSheet> {
       _isSaving = true;
       _validationError = null;
     });
+
+    // Check if the updated non-exclusive slot already has 3+ other simultaneous bookings
+    if (!_exclusive) {
+      try {
+        final wk = isoWeekYear(newStartLocal);
+        final weekBookings = await ApiService.getBookingsForWeek(
+          year: wk['year']!,
+          week: wk['week']!,
+          objectId: widget.booking.objectId,
+          weeks: 1,
+        );
+        final overlap = maxConcurrentBookings(
+          slotStart: newStartLocal,
+          slotEnd: newEndLocal,
+          existingBookings: weekBookings,
+          excludeBookingId: widget.booking.id,
+        );
+        if (overlap >= 3 && mounted) {
+          setState(() => _isSaving = false);
+          final proceed = await AppFeedback.showOccupancyInfoDialog(
+            context,
+            existingCount: overlap,
+          );
+          if (!proceed || !mounted) return;
+          setState(() => _isSaving = true);
+        }
+      } catch (_) {
+        // Proceed with server validation if occupancy pre-check is unavailable
+      }
+    }
 
     try {
       await ApiService.updateBooking(

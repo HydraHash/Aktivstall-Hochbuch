@@ -274,6 +274,7 @@ void main() {
       tester,
       () =>
           find.byType(MyBookingsScreen).evaluate().isNotEmpty &&
+          find.byType(CalendarScreen).evaluate().isEmpty &&
           find.byType(CircularProgressIndicator).evaluate().isEmpty,
       reason: 'Timed out waiting for MyBookingsScreen to load.',
     );

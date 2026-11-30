@@ -4,6 +4,7 @@ import '../models/booking.dart';
 import '../screens/login_screen.dart';
 import '../services/api_service.dart';
 import '../utils/app_feedback.dart';
+import '../utils/booking_utils.dart';
 import '../utils/picker_utils.dart';
 import 'feedback_widgets.dart';
 
@@ -13,6 +14,7 @@ Future<List<Booking>?> showCreateBookingSheet({
   required BuildContext context,
   required int objectId,
   required DateTime initialFocusedDay,
+  List<Booking> existingBookings = const [],
 }) {
   return showModalBottomSheet<List<Booking>>(
     context: context,
@@ -25,6 +27,7 @@ Future<List<Booking>?> showCreateBookingSheet({
     builder: (ctx) => CreateBookingSheet(
       objectId: objectId,
       initialFocusedDay: initialFocusedDay,
+      existingBookings: existingBookings,
     ),
   );
 }
@@ -32,11 +35,13 @@ Future<List<Booking>?> showCreateBookingSheet({
 class CreateBookingSheet extends StatefulWidget {
   final int objectId;
   final DateTime initialFocusedDay;
+  final List<Booking> existingBookings;
 
   const CreateBookingSheet({
     super.key,
     required this.objectId,
     required this.initialFocusedDay,
+    this.existingBookings = const [],
   });
 
   @override
@@ -161,11 +166,6 @@ class _CreateBookingSheetState extends State<CreateBookingSheet> {
 
     final int totalBookings = _serialBooking ? int.parse(_numberIntervals.replaceAll('x', '')) : 1;
 
-    setState(() {
-      _validationError = null;
-      _isSaving = true;
-    });
-
     final startList = <DateTime>[];
     final endList = <DateTime>[];
     for (int i = 0; i < totalBookings; i++) {
@@ -196,6 +196,33 @@ class _CreateBookingSheetState extends State<CreateBookingSheet> {
       startList.add(currentStart.toUtc());
       endList.add(currentEnd.toUtc());
     }
+
+    // Check if any selected slot already has 3 or more simultaneous bookings
+    if (!_exclusive) {
+      int maxOverlap = 0;
+      for (int i = 0; i < startList.length; i++) {
+        final overlap = maxConcurrentBookings(
+          slotStart: startList[i],
+          slotEnd: endList[i],
+          existingBookings: widget.existingBookings,
+        );
+        if (overlap > maxOverlap) maxOverlap = overlap;
+      }
+
+      if (maxOverlap >= 3) {
+        final proceed = await AppFeedback.showOccupancyInfoDialog(
+          context,
+          existingCount: maxOverlap,
+          isSerial: _serialBooking,
+        );
+        if (!proceed || !mounted) return;
+      }
+    }
+
+    setState(() {
+      _validationError = null;
+      _isSaving = true;
+    });
 
     try {
       final createdList = await ApiService.createBooking(
