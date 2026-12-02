@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:aktivstall_app/models/duty.dart';
 import 'package:aktivstall_app/screens/abaeppeldienst_screen.dart';
+import 'package:aktivstall_app/screens/home_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
 
 Widget _wrapWithApp(Widget home) {
@@ -168,7 +169,6 @@ void main() {
 
     expect(find.text('Lisa Klein'), findsOneWidget);
     expect(find.text('LK'), findsOneWidget);
-    expect(find.text('ca. 16:30 Uhr'), findsOneWidget);
     expect(find.byKey(const Key('hour_wheel')), findsOneWidget);
     expect(find.byKey(const Key('minute_wheel')), findsOneWidget);
 
@@ -181,9 +181,9 @@ void main() {
       'initials': 'LK',
       'estimated_time': '16:30',
     });
-    expect(find.text('Abäppeldienst erfolgreich übernommen.'), findsOneWidget);
+    expect(find.text('Dienst erfolgreich übernommen.'), findsOneWidget);
     expect(find.text('LK'), findsWidgets);
-    expect(find.text('Dein Abäppeldienst'), findsOneWidget);
+    expect(find.text('Eigener Dienst'), findsWidgets);
     expect(find.text('Lisa Klein - ca. 16:30 Uhr'), findsOneWidget);
     expect(find.text('Dienst abgeben'), findsOneWidget);
 
@@ -192,9 +192,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Dienst abgeben'));
     await tester.pumpAndSettle();
-    expect(find.text('Dienst abgeben?'), findsOneWidget);
+    expect(find.text('Dienst stornieren?'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(ElevatedButton, 'Freigeben'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Stornieren'));
     await tester.pumpAndSettle();
 
     expect(deleted, isTrue);
@@ -245,5 +245,67 @@ void main() {
 
     expect(find.text('Tag bereits vergeben'), findsOneWidget);
     expect(find.text('Dieser Tag wurde bereits von jemand anderem übernommen.'), findsOneWidget);
+  });
+
+  testWidgets('HomeScreen shows next upcoming own Abäppeldienst and navigates to AbaeppeldienstScreen',
+      (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues({'token': 'valid-jwt'});
+
+    final now = DateTime.now();
+    final tomorrow = DateTime(now.year, now.month, now.day).add(const Duration(days: 1));
+    final tomorrowStr =
+        '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}-${tomorrow.day.toString().padLeft(2, '0')}';
+    final expectedMonth = '${tomorrow.year}-${tomorrow.month.toString().padLeft(2, '0')}';
+
+    ApiService.client = MockClient((http.Request request) async {
+      if (request.url.path == '/v2/bookings/my' || request.url.path == '/v2/bookings') {
+        return http.Response(
+          jsonEncode({'success': true, 'code': 'ok', 'message': 'OK', 'data': []}),
+          200,
+        );
+      }
+      if (request.url.path == '/v2/duties' && request.method == 'GET') {
+        final isMatchingMonth = request.url.queryParameters['month'] == expectedMonth;
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'code': 'duties_loaded',
+            'message': 'OK',
+            'data': {
+              'duties': isMatchingMonth
+                  ? [
+                      {
+                        'id': 55,
+                        'duty_date': tomorrowStr,
+                        'user_id': 5,
+                        'name': 'Lisa Klein',
+                        'initials': 'LK',
+                        'estimated_time': '16:30',
+                        'is_own': true,
+                      },
+                    ]
+                  : [],
+              'last_used_name': 'Lisa Klein',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('Not found', 404);
+    });
+
+    await tester.pumpWidget(_wrapWithApp(const HomeScreen()));
+    await tester.pumpAndSettle();
+
+    final fmtDate = DateFormat('EEEE, dd.MM.yyyy', 'de_DE');
+    expect(find.text('Nächster Abäppeldienst'), findsOneWidget);
+    expect(find.text(fmtDate.format(tomorrow)), findsOneWidget);
+    expect(find.text('ca. 16:30 Uhr'), findsOneWidget);
+
+    await tester.tap(find.text('Nächster Abäppeldienst'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AbaeppeldienstScreen), findsOneWidget);
   });
 }

@@ -90,9 +90,7 @@ void main() {
 
     expect(find.text('Serien-Buchung'), findsOneWidget);
 
-    // Switch from 'Wöchentlich' (default '3x') to 'Monatlich' (only '2x' valid) -> must not throw AssertionError
-    await tester.ensureVisible(find.text('Wöchentlich'));
-    await tester.pumpAndSettle();
+    // Checking the box automatically scrolls the sheet to the bottom so 'Wöchentlich' is directly tappable
     await tester.tap(find.text('Wöchentlich'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Monatlich').last);

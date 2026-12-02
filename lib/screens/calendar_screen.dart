@@ -161,7 +161,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
       drawer: const AppDrawer(),
       key: _scaffoldKey,
       appBar: AppBar(
-        title: const Text('Reithalle Innen 20x40m'),
+        title: const Text('Reithalle (20m x 40m)'),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

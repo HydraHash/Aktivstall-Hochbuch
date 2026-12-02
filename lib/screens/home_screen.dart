@@ -7,6 +7,8 @@ import '../config/brand.dart';
 import '../services/api_service.dart';
 import '../utils/app_feedback.dart';
 import '../models/booking.dart';
+import '../models/duty.dart';
+import 'abaeppeldienst_screen.dart';
 import 'calendar_screen.dart';
 import 'outside_calendar_screen.dart';
 import 'bookings_screen.dart';
@@ -18,14 +20,17 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  static const Color _ownDutyColor = Color(0xFF4F6F52);
+
   bool _loading = true;
   String? _loadError;
-  
+
   Booking? _nextUserBooking;
-  
+  Duty? _nextUserDuty;
+
   Booking? _nextHalleBooking;
   int _halleUpcomingCount = 0;
-  
+
   Booking? _nextPlatzBooking;
   int _platzUpcomingCount = 0;
 
@@ -47,6 +52,24 @@ class _HomeScreenState extends State<HomeScreen> {
     return {'year': isoYear, 'week': weekNumber};
   }
 
+  Future<List<Duty>> _loadUpcomingDutiesSafe(DateTime now) async {
+    final nextMonth = DateTime(now.year, now.month + 1, 1);
+    try {
+      final dutyResults = await Future.wait([
+        ApiService.getDutiesForMonth(year: now.year, month: now.month),
+        ApiService.getDutiesForMonth(year: nextMonth.year, month: nextMonth.month),
+      ]);
+      return [
+        ...dutyResults[0].duties,
+        ...dutyResults[1].duties,
+      ];
+    } on AuthException {
+      rethrow;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> _loadDashboardData() async {
     setState(() {
       _loading = true;
@@ -54,14 +77,19 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     try {
       final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
       final map = _isoWeekYear(now);
-      
-      // Executes all three api calls at the same time
-      final results = await Future.wait([
+
+      // Execute booking and duty fetches concurrently
+      final bookingResultsFuture = Future.wait([
         ApiService.getMyBookings(),
         ApiService.getBookingsForWeek(year: map['year']!, week: map['week']!, objectId: 1),
         ApiService.getBookingsForWeek(year: map['year']!, week: map['week']!, objectId: 2),
       ]);
+      final dutiesFuture = _loadUpcomingDutiesSafe(now);
+
+      final results = await bookingResultsFuture;
+      final duties = await dutiesFuture;
 
       final myBookings = results[0];
       final halleBookings = results[1];
@@ -71,6 +99,13 @@ class _HomeScreenState extends State<HomeScreen> {
       final myFuture = myBookings.where((b) => b.end.isAfter(now)).toList()
         ..sort((a, b) => a.start.compareTo(b.start));
       _nextUserBooking = myFuture.isNotEmpty ? myFuture.first : null;
+
+      // Next upcoming own Abäppeldienst (today or future)
+      final myFutureDuties = duties
+          .where((d) => d.isOwn && !DateTime(d.dutyDate.year, d.dutyDate.month, d.dutyDate.day).isBefore(today))
+          .toList()
+        ..sort((a, b) => a.dutyDate.compareTo(b.dutyDate));
+      _nextUserDuty = myFutureDuties.isNotEmpty ? myFutureDuties.first : null;
 
       // Reithalle bookings today (ongoing + upcoming vs strictly upcoming)
       final halleToday = halleBookings.where((b) =>
@@ -116,7 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildMyNextBookingCard() {
     if (_nextUserBooking == null) {
       return const Card(
-        margin: EdgeInsets.all(16),
+        margin: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: Padding(
           padding: EdgeInsets.all(16.0),
           child: Center(child: Text('Aktuell keine anstehenden Buchungen.', style: TextStyle(fontStyle: FontStyle.italic))),
@@ -139,16 +174,16 @@ class _HomeScreenState extends State<HomeScreen> {
         elevation: 4,
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12), 
-          side: BorderSide(color: Brand.primary.withOpacity(0.3))
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: Brand.primary.withValues(alpha: 0.3)),
         ),
         child: ListTile(
           contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
           leading: CircleAvatar(
-            backgroundColor: iconColor.withOpacity(0.2),
+            backgroundColor: iconColor.withValues(alpha: 0.2),
             child: Icon(Icons.event, color: iconColor),
           ),
-          title: const Text('Ihre nächste Buchung', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          title: const Text('Nächste Buchung', style: TextStyle(fontSize: 12, color: Colors.grey)),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -163,63 +198,120 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _buildMyNextDutyCard() {
+    if (_nextUserDuty == null) {
+      return const Card(
+        margin: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Padding(
+          padding: EdgeInsets.all(16.0),
+          child: Center(
+            child: Text(
+              'Aktuell kein anstehender Abäppeldienst.',
+              style: TextStyle(fontStyle: FontStyle.italic),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final d = _nextUserDuty!;
+    final fmtDate = DateFormat('EEEE, dd.MM.yyyy', 'de_DE');
+
+    return InkWell(
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AbaeppeldienstScreen()))
+          .then((_) {
+        if (mounted) _loadDashboardData();
+      }),
+      child: Card(
+        elevation: 4,
+        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: Brand.primary.withValues(alpha: 0.3)),
+        ),
+        child: ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          leading: CircleAvatar(
+            backgroundColor: _ownDutyColor.withValues(alpha: 0.18),
+            child: const Icon(Icons.cleaning_services_outlined, color: _ownDutyColor),
+          ),
+          title: const Text('Nächster Abäppeldienst', style: TextStyle(fontSize: 12, color: Colors.grey)),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 4),
+              Text(
+                fmtDate.format(d.dutyDate),
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Colors.black87),
+              ),
+              if (d.formattedEstimatedTime != null) Text(d.formattedEstimatedTime!),
+            ],
+          ),
+          trailing: const Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFacilityOverview(String title, Booking? nextBooking, int count, Widget targetScreen) {
     final fmtTime = DateFormat('HH:mm');
     final isOngoing = nextBooking != null && !nextBooking.start.isAfter(DateTime.now());
-    
+
     return Card(
       elevation: 2,
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            const Divider(),
-            const SizedBox(height: 8),
-            
-            // Next / Ongoing Booking Info
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.schedule, size: 20, color: Colors.grey),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    nextBooking != null 
-                        ? '${isOngoing ? 'Aktuelle Belegung' : 'Nächste Belegung'}: ${fmtTime.format(nextBooking.start)} - ${fmtTime.format(nextBooking.end)} Uhr' 
-                        : 'Heute keine weiteren Belegungen.',
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => targetScreen))
+            .then((_) {
+          if (mounted) _loadDashboardData();
+        }),
+        child: Padding(
+          padding: const EdgeInsets.all(16.0),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                    const Divider(),
+                    const SizedBox(height: 6),
+
+                    // Next / Ongoing Booking Info
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.schedule, size: 20, color: Colors.grey),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            nextBooking != null
+                                ? '${isOngoing ? 'Aktuelle Belegung' : 'Nächste Belegung'}: ${fmtTime.format(nextBooking.start)} - ${fmtTime.format(nextBooking.end)} Uhr'
+                                : 'Heute keine weiteren Belegungen.',
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    // Upcoming Count Info
+                    Row(
+                      children: [
+                        const Icon(Icons.bar_chart, size: 20, color: Colors.grey),
+                        const SizedBox(width: 8),
+                        Text('Anstehende Buchungen heute: $count'),
+                      ],
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            
-            // Upcoming Count Info
-            Row(
-              children: [
-                const Icon(Icons.bar_chart, size: 20, color: Colors.grey),
-                const SizedBox(width: 8),
-                Text('Anstehende Buchungen heute: $count'),
-              ],
-            ),
-            const SizedBox(height: 16),
-            
-            // Navigation Button
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => targetScreen))
-                    .then((_) {
-                  if (mounted) _loadDashboardData();
-                }),
-                icon: const Icon(Icons.calendar_month),
-                label: const Text('Zum Belegungsplan'),
               ),
-            )
-          ],
+              const SizedBox(width: 8),
+              const Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey),
+            ],
+          ),
         ),
       ),
     );
@@ -273,7 +365,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 8),
 
                     _buildMyNextBookingCard(),
-                    
+
+                    _buildMyNextDutyCard(),
+
                     const SizedBox(height: 16),
                     
                     _buildFacilityOverview(

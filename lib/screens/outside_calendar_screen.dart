@@ -161,7 +161,7 @@ class _OutsideCalendarScreenState extends State<OutsideCalendarScreen> {
       drawer: const AppDrawer(),
       key: _scaffoldKey,
       appBar: AppBar(
-        title: const Text('Reitplatz Außen 20x60m'),
+        title: const Text('Reitplatz (20m x 60m)'),
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

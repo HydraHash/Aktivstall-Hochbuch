@@ -65,6 +65,7 @@ class _CreateBookingSheetState extends State<CreateBookingSheet> {
   bool _endManuallyPicked = false;
 
   final _formKey = GlobalKey<FormState>();
+  final _scrollController = ScrollController();
   final _riderCtrl = TextEditingController();
   final _horseCtrl = TextEditingController();
   final _usageCtrl = TextEditingController();
@@ -120,6 +121,7 @@ class _CreateBookingSheetState extends State<CreateBookingSheet> {
 
   @override
   void dispose() {
+    _scrollController.dispose();
     _riderCtrl.dispose();
     _horseCtrl.dispose();
     _usageCtrl.dispose();
@@ -335,6 +337,7 @@ class _CreateBookingSheetState extends State<CreateBookingSheet> {
               // 2. SCROLLABLE FORM BODY
               Flexible(
                 child: SingleChildScrollView(
+                  controller: _scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                   child: Form(
                     key: _formKey,
@@ -475,7 +478,22 @@ class _CreateBookingSheetState extends State<CreateBookingSheet> {
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
                         value: _serialBooking,
-                        onChanged: (v) => setState(() => _serialBooking = v ?? false),
+                        onChanged: (v) {
+                          final enabled = v ?? false;
+                          setState(() => _serialBooking = enabled);
+                          if (enabled) {
+                            FocusScope.of(context).unfocus();
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted && _scrollController.hasClients) {
+                                _scrollController.animateTo(
+                                  _scrollController.position.maxScrollExtent,
+                                  duration: const Duration(milliseconds: 260),
+                                  curve: Curves.easeOut,
+                                );
+                              }
+                            });
+                          }
+                        },
                         title: const Text('Serienbuchung anlegen'),
                         controlAffinity: ListTileControlAffinity.leading,
                       ),
