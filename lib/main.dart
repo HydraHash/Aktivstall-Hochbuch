@@ -6,6 +6,7 @@ import 'services/auth_service.dart';
 import 'package:intl/intl.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'config/brand.dart';
+import 'utils/app_feedback.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 void main() async {
@@ -30,6 +31,7 @@ class MyApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: Brand.appName,
+      navigatorObservers: [AppFeedback.navigatorObserver],
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Brand.primary),
         primaryColor: Brand.primary,

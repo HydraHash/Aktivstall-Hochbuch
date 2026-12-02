@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:aktivstall_app/models/booking.dart';
 import 'package:aktivstall_app/screens/calendar_screen.dart';
 import 'package:aktivstall_app/services/api_service.dart';
+import 'package:aktivstall_app/utils/app_feedback.dart';
 import 'package:aktivstall_app/utils/picker_utils.dart';
 
 void main() {
@@ -176,5 +177,90 @@ void main() {
     await tester.tap(find.text('Weiter'));
     await tester.pumpAndSettle();
     expect(picked, const TimeOfDay(hour: 22, minute: 0));
+  });
+
+  testWidgets('Top toast dismisses on outside tap, system back navigation, while keeping own action tappable',
+      (WidgetTester tester) async {
+    int otherTaps = 0;
+    int retryTaps = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorObservers: [AppFeedback.navigatorObserver],
+        home: Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: const Text('First')),
+            body: Column(
+              children: [
+                ElevatedButton(
+                  onPressed: () => AppFeedback.showSuccess(context, 'Gespeichert!'),
+                  child: const Text('Show Success'),
+                ),
+                ElevatedButton(
+                  onPressed: () => AppFeedback.showError(
+                    context,
+                    'Fehler aufgetreten.',
+                    actionLabel: 'Erneut',
+                    onAction: () => retryTaps++,
+                  ),
+                  child: const Text('Show Error'),
+                ),
+                ElevatedButton(
+                  onPressed: () => otherTaps++,
+                  child: const Text('Other Action'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (c) => Scaffold(
+                        appBar: AppBar(title: const Text('Second')),
+                        body: ElevatedButton(
+                          onPressed: () => AppFeedback.showSuccess(c, 'Auf zweiter Seite'),
+                          child: const Text('Toast Second'),
+                        ),
+                      ),
+                    ),
+                  ),
+                  child: const Text('Go Second'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 1. Show toast -> tapping another button dismisses toast AND triggers the button
+    await tester.tap(find.text('Show Success'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gespeichert!'), findsOneWidget);
+
+    await tester.tap(find.text('Other Action'));
+    await tester.pumpAndSettle();
+    expect(find.text('Gespeichert!'), findsNothing);
+    expect(otherTaps, 1);
+
+    // 2. Show error toast with action -> tapping 'Erneut' inside toast still invokes onAction
+    await tester.tap(find.text('Show Error'));
+    await tester.pumpAndSettle();
+    expect(find.text('Fehler aufgetreten.'), findsOneWidget);
+
+    await tester.tap(find.text('Erneut'));
+    await tester.pumpAndSettle();
+    expect(retryTaps, 1);
+    expect(find.text('Fehler aufgetreten.'), findsNothing);
+
+    // 3. Push second screen, show toast, then simulate phone Back button -> pops & dismisses toast
+    await tester.tap(find.text('Go Second'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Toast Second'));
+    await tester.pumpAndSettle();
+    expect(find.text('Auf zweiter Seite'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('First'), findsOneWidget);
+    expect(find.text('Auf zweiter Seite'), findsNothing);
   });
 }

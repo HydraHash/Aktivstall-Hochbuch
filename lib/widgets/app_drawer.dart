@@ -8,6 +8,7 @@ import '../screens/bookings_screen.dart';
 import '../screens/help_screen.dart';
 import '../screens/login_screen.dart';
 import '../services/api_service.dart';
+import '../utils/app_feedback.dart';
 
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
@@ -64,6 +65,7 @@ class AppDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => AppFeedback.dismissCurrent());
     return Drawer(
       child: SafeArea(
         child: ListView(

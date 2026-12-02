@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/brand.dart';
@@ -13,12 +14,24 @@ class AppFeedback {
   static const Duration defaultDuration = Duration(seconds: 5);
 
   static OverlayEntry? _activeToastEntry;
+  static bool _armedForNavigationDismiss = false;
+
+  /// Attach to `MaterialApp.navigatorObservers` so any subsequent route transition
+  /// (push, pop, replace, remove) automatically dismisses an active top toast.
+  static final NavigatorObserver navigatorObserver = _AppFeedbackNavigatorObserver();
 
   static void dismissCurrent() {
+    _armedForNavigationDismiss = false;
     final entry = _activeToastEntry;
     _activeToastEntry = null;
     if (entry != null && entry.mounted) {
       entry.remove();
+    }
+  }
+
+  static void _dismissOnNavigation() {
+    if (_armedForNavigationDismiss) {
+      dismissCurrent();
     }
   }
 
@@ -201,6 +214,7 @@ class AppFeedback {
         onDismissed: () {
           if (_activeToastEntry == entry) {
             _activeToastEntry = null;
+            _armedForNavigationDismiss = false;
           }
           if (entry.mounted) {
             entry.remove();
@@ -210,7 +224,13 @@ class AppFeedback {
     );
 
     _activeToastEntry = entry;
+    _armedForNavigationDismiss = false;
     overlay.insert(entry);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_activeToastEntry == entry) {
+        _armedForNavigationDismiss = true;
+      }
+    });
   }
 
   /// Blocking themed AlertDialog for booking conflicts (409) or critical issues.
@@ -342,23 +362,82 @@ class _TopToastOverlay extends StatefulWidget {
   State<_TopToastOverlay> createState() => _TopToastOverlayState();
 }
 
-class _TopToastOverlayState extends State<_TopToastOverlay> {
+class _AppFeedbackNavigatorObserver extends NavigatorObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    AppFeedback._dismissOnNavigation();
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    AppFeedback._dismissOnNavigation();
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    AppFeedback._dismissOnNavigation();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    AppFeedback._dismissOnNavigation();
+  }
+}
+
+class _TopToastOverlayState extends State<_TopToastOverlay> with WidgetsBindingObserver {
+  final GlobalKey _toastKey = GlobalKey();
   Timer? _timer;
+  bool _dismissed = false;
+  bool _listenersAttached = false;
 
   @override
   void initState() {
     super.initState();
     _timer = Timer(widget.duration, _dismiss);
+    WidgetsBinding.instance.addObserver(this);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_handleGlobalPointerEvent);
+    _listenersAttached = true;
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _cleanupListeners();
     super.dispose();
   }
 
-  void _dismiss() {
+  void _cleanupListeners() {
     _timer?.cancel();
+    _timer = null;
+    if (_listenersAttached) {
+      _listenersAttached = false;
+      WidgetsBinding.instance.removeObserver(this);
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(_handleGlobalPointerEvent);
+    }
+  }
+
+  void _handleGlobalPointerEvent(PointerEvent event) {
+    if (_dismissed || event is! PointerDownEvent) return;
+    final renderObject = _toastKey.currentContext?.findRenderObject();
+    if (renderObject is RenderBox && renderObject.hasSize) {
+      final toastRect = renderObject.localToGlobal(Offset.zero) & renderObject.size;
+      if (toastRect.contains(event.position)) {
+        // Allow tapping close/action buttons or swiping the toast itself
+        return;
+      }
+    }
+    _dismiss();
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    _dismiss();
+    return false;
+  }
+
+  void _dismiss() {
+    if (_dismissed) return;
+    _dismissed = true;
+    _cleanupListeners();
     widget.onDismissed();
   }
 
@@ -368,67 +447,72 @@ class _TopToastOverlayState extends State<_TopToastOverlay> {
       top: widget.topOffset,
       left: 16,
       right: 16,
-      child: Material(
-        color: Colors.transparent,
-        child: Dismissible(
-          key: ValueKey('${widget.message}_${widget.topOffset}'),
-          direction: DismissDirection.up,
-          onDismissed: (_) => _dismiss(),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            decoration: BoxDecoration(
-              color: widget.backgroundColor,
-              borderRadius: BorderRadius.circular(12),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x33000000),
-                  blurRadius: 10,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Row(
-              children: [
-                Icon(widget.icon, color: widget.foregroundColor, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    widget.message,
-                    style: TextStyle(
-                      color: widget.foregroundColor,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 14,
-                      height: 1.3,
-                    ),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: Material(
+          color: Colors.transparent,
+          child: Dismissible(
+            key: ValueKey('${widget.message}_${widget.topOffset}'),
+            direction: DismissDirection.up,
+            onDismissed: (_) => _dismiss(),
+            child: Container(
+              key: _toastKey,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: widget.backgroundColor,
+                borderRadius: BorderRadius.circular(12),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x33000000),
+                    blurRadius: 10,
+                    offset: Offset(0, 4),
                   ),
-                ),
-                if (widget.actionLabel != null && widget.onAction != null)
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: widget.foregroundColor,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    onPressed: () {
-                      _dismiss();
-                      widget.onAction!();
-                    },
+                ],
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(widget.icon, color: widget.foregroundColor, size: 20),
+                  const SizedBox(width: 8),
+                  Flexible(
                     child: Text(
-                      widget.actionLabel!,
-                      style: const TextStyle(fontWeight: FontWeight.bold),
+                      widget.message,
+                      style: TextStyle(
+                        color: widget.foregroundColor,
+                        fontWeight: FontWeight.w500,
+                        fontSize: 14,
+                        height: 1.3,
+                      ),
                     ),
                   ),
-                const SizedBox(width: 4),
-                InkWell(
-                  onTap: _dismiss,
-                  borderRadius: BorderRadius.circular(12),
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: Icon(Icons.close, color: widget.foregroundColor, size: 18),
+                  if (widget.actionLabel != null && widget.onAction != null)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: widget.foregroundColor,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: () {
+                        _dismiss();
+                        widget.onAction!();
+                      },
+                      child: Text(
+                        widget.actionLabel!,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: _dismiss,
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Icon(Icons.close, color: widget.foregroundColor, size: 18),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
